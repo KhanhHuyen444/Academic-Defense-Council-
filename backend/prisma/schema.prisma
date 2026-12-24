@@ -1,0 +1,149 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  LECTURER
+}
+
+enum ExperimentCondition {
+  A
+  B
+  C
+}
+
+enum DocumentStatus {
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum SessionStatus {
+  ACTIVE
+  COMPLETED
+  FAILED_SYSTEM
+}
+
+enum ScorerType {
+  AI_PRE_HITL
+  LECTURER_INDEPENDENT
+  FINAL_POST_HITL
+}
+
+model User {
+  id           String           @id @default(uuid())
+  email        String           @unique
+  passwordHash String           @map("password_hash")
+  fullName     String           @map("full_name")
+  studentCode  String?          @map("student_code")
+  role         UserRole         @default(STUDENT)
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  documents    Document[]
+  sessions     DefenseSession[]
+  assessments  Assessment[]
+
+  @@map("users")
+}
+
+model Document {
+  id            String         @id @default(uuid())
+  userId        String         @map("user_id")
+  title         String
+  fileName      String         @map("file_name")
+  filePath      String         @map("file_path")
+  totalPages    Int?           @map("total_pages")
+  status        DocumentStatus @default(UPLOADED)
+  domainContext Json?          @map("domain_context")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  user          User             @relation(fields: [userId], references: [id])
+  sessions      DefenseSession[]
+
+  @@map("documents")
+}
+
+model DefenseSession {
+  id                  String              @id @default(uuid())
+  thesisId            String              @map("thesis_id")
+  userId              String              @map("user_id")
+  condition           ExperimentCondition @default(C)
+  status              SessionStatus       @default(ACTIVE)
+  sharedState         Json?               @map("shared_state")
+  independentLocked   Boolean             @default(false) @map("independent_locked")
+  hitlApproved        Boolean             @default(false) @map("hitl_approved")
+  startedAt           DateTime            @default(now()) @map("started_at")
+  endedAt             DateTime?           @map("ended_at")
+
+  document            Document            @relation(fields: [thesisId], references: [id])
+  user                User                @relation(fields: [userId], references: [id])
+  turns               DefenseTurn[]
+  assessments         Assessment[]
+  techLogs            TechnicalLog[]
+
+  @@map("defense_sessions")
+}
+
+model DefenseTurn {
+  id              String   @id @default(uuid())
+  sessionId       String   @map("session_id")
+  turnIndex       Int      @map("turn_index")
+  agentRole       String   @map("agent_role")
+  strategy        String
+  rawAiQuestion   String   @map("raw_ai_question")
+  studentAnswer   String?  @map("student_answer")
+  inputMode       String   @default("CHAT") @map("input_mode")
+  evidenceChunks  Json?    @map("evidence_chunks")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  session         DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, turnIndex])
+  @@map("defense_turns")
+}
+
+model Assessment {
+  id              String     @id @default(uuid())
+  sessionId       String     @map("session_id")
+  scorerType      ScorerType @map("scorer_type")
+  raterId         String?    @map("rater_id")
+  dimensionsJson  Json       @map("dimensions_json")
+  overallFeedback String?    @map("overall_feedback")
+  overrideReason  String?    @map("override_reason")
+  modelVersion    String?    @map("model_version")
+  isLocked        Boolean    @default(true) @map("is_locked")
+  createdAt       DateTime   @default(now()) @map("created_at")
+
+  session         DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  rater           User?          @relation(fields: [raterId], references: [id])
+
+  @@unique([sessionId, scorerType])
+  @@map("assessments")
+}
+
+model TechnicalLog {
+  id                String   @id @default(uuid())
+  sessionId         String   @map("session_id")
+  callId            String   @unique @map("call_id")
+  phase             String
+  turnIndex         Int?     @map("turn_index")
+  agentRole         String?  @map("agent_role")
+  modelName         String?  @map("model_name")
+  inputTokens       Int?     @map("input_tokens")
+  outputTokens      Int?     @map("output_tokens")
+  latencyMs         Int?     @map("latency_ms")
+  callStatus        String   @default("SUCCESS") @map("call_status")
+  errorType         String?  @map("error_type")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  session           DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("technical_logs")
+}

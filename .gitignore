@@ -1,0 +1,30 @@
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Node / Frontend / Backend
+node_modules/
+dist/
+build/
+.vite/
+*.log
+
+# Python / AI Service
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Uploads & Local Data
+uploads/
+tmp/
+*.pdf
+!sample_data/README.md
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
