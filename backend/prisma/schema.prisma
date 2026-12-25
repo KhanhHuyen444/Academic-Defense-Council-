@@ -38,7 +38,7 @@ enum ScorerType {
 }
 
 model User {
-  id           String           @id @default(uuid())
+  id           String           @id @default(uuid()) @db.Uuid
   email        String           @unique
   passwordHash String           @map("password_hash")
   fullName     String           @map("full_name")
@@ -54,8 +54,8 @@ model User {
 }
 
 model Document {
-  id            String         @id @default(uuid())
-  userId        String         @map("user_id")
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
   title         String
   fileName      String         @map("file_name")
   filePath      String         @map("file_path")
@@ -71,9 +71,9 @@ model Document {
 }
 
 model DefenseSession {
-  id                  String              @id @default(uuid())
-  thesisId            String              @map("thesis_id")
-  userId              String              @map("user_id")
+  id                  String              @id @default(uuid()) @db.Uuid
+  thesisId            String              @map("thesis_id") @db.Uuid
+  userId              String              @map("user_id") @db.Uuid
   condition           ExperimentCondition @default(C)
   status              SessionStatus       @default(ACTIVE)
   sharedState         Json?               @map("shared_state")
@@ -92,8 +92,8 @@ model DefenseSession {
 }
 
 model DefenseTurn {
-  id              String   @id @default(uuid())
-  sessionId       String   @map("session_id")
+  id              String   @id @default(uuid()) @db.Uuid
+  sessionId       String   @map("session_id") @db.Uuid
   turnIndex       Int      @map("turn_index")
   agentRole       String   @map("agent_role")
   strategy        String
@@ -110,10 +110,10 @@ model DefenseTurn {
 }
 
 model Assessment {
-  id              String     @id @default(uuid())
-  sessionId       String     @map("session_id")
+  id              String     @id @default(uuid()) @db.Uuid
+  sessionId       String     @map("session_id") @db.Uuid
   scorerType      ScorerType @map("scorer_type")
-  raterId         String?    @map("rater_id")
+  raterId         String?    @map("rater_id") @db.Uuid
   dimensionsJson  Json       @map("dimensions_json")
   overallFeedback String?    @map("overall_feedback")
   overrideReason  String?    @map("override_reason")
@@ -129,9 +129,9 @@ model Assessment {
 }
 
 model TechnicalLog {
-  id                String   @id @default(uuid())
-  sessionId         String   @map("session_id")
-  callId            String   @unique @map("call_id")
+  id                String   @id @default(uuid()) @db.Uuid
+  sessionId         String   @map("session_id") @db.Uuid
+  callId            String   @unique @map("call_id") @db.Uuid
   phase             String
   turnIndex         Int?     @map("turn_index")
   agentRole         String?  @map("agent_role")
