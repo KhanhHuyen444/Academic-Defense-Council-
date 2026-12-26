@@ -3,8 +3,9 @@ import cors from 'cors';
 import { authMiddleware } from './middleware/authMiddleware.js';
 import { errorMiddleware } from './middleware/errorMiddleware.js';
 import { createDocumentRouter, type DocumentOptions } from './routes/documentRoutes.js';
+import { createSessionRouter, type SessionOptions } from './routes/sessionRoutes.js';
 
-export function createApp(documents?: DocumentOptions) {
+export function createApp(documents?: DocumentOptions, sessions?: SessionOptions) {
   const app = express();
   app.use(cors());
 
@@ -12,6 +13,7 @@ export function createApp(documents?: DocumentOptions) {
   // 415 check even if a JSON parser would reject the payload first.
   const prefix = '/api/documents';
   app.use(prefix, createDocumentRouter(documents));
+  app.use('/api/sessions', createSessionRouter(sessions));
   app.use(express.json());
   app.use(prefix, errorMiddleware);
 
