@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Request, RequestHandler } from 'express';
 import multer from 'multer';
@@ -57,17 +57,25 @@ export function createUploadMiddleware(directory = uploadTempDir): RequestHandle
   return (req, res, next) => {
     if (!req.is('multipart/form-data')) return next(new UploadError('UNSUPPORTED_MEDIA_TYPE', 415));
 
-    // Multer handles pending writes on abort. Also clean up on validation failure
-    // and after the response if the next handler hasn't moved the file.
-    const cleanup = async () => {
+    const cleanup = async (parserFailed = false) => {
       const path = paths.get(req);
-      if (path) await rm(path, { force: true });
+      if (!path) return;
+      // Multer has already finished abort cleanup before its callback. Only
+      // remove a leftover (e.g. a partial file from a storage write error).
+      if (parserFailed) {
+        try { await lstat(path); } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+            paths.delete(req);
+            return;
+          }
+          throw error;
+        }
+      }
+      await rm(path, { force: true });
+      paths.delete(req);
     };
     let claimed = false;
     const cleanupSafely = () => cleanup().catch(() => console.error('Temporary upload cleanup failed'));
-    res.once('close', () => {
-      if (!claimed) void cleanupSafely();
-    });
 
     const validate = async (error: unknown) => {
       if (error) throw error;
@@ -90,10 +98,14 @@ export function createUploadMiddleware(directory = uploadTempDir): RequestHandle
       void validate(error).then(
         () => {
           if (res.destroyed || req.aborted) return cleanup();
+          // While parsing or validating, the completion callbacks own cleanup.
+          res.once('close', () => {
+            if (!claimed) void cleanupSafely();
+          });
           next();
         },
         async (failure: unknown) => {
-          await cleanup();
+          await cleanup(Boolean(error));
           if (!res.destroyed) next(mapError(failure));
         },
       ).catch(() => {
