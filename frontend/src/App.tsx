@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import LecturerPage from '@/pages/LecturerPage';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import {
   BookOpen,
@@ -144,16 +145,7 @@ function AppShell() {
               />
             }
           />
-          <Route
-            path="/lecturer"
-            element={
-              <RouteFrame
-                routePath="/lecturer"
-                title="Bảng Đánh giá Giảng viên (HITL)"
-                description="Chấm điểm độc lập trước khi mở đối chiếu AI_PRE_HITL và phê duyệt kết quả cuối."
-              />
-            }
-          />
+          <Route path="/lecturer" element={<LecturerPage />} />
           <Route path="/voice-test" element={<VoiceTestFrame />} />
         </Routes>
       </main>
