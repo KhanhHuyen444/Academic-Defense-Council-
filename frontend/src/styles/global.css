@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --color-background: var(--color-slate-50);
+  --color-foreground: var(--color-slate-900);
+  --color-primary: var(--color-slate-900);
+  --color-primary-foreground: var(--color-white);
+  --color-card: var(--color-white);
+  --color-card-foreground: var(--color-slate-900);
+  --color-muted: var(--color-slate-100);
+  --color-muted-foreground: var(--color-slate-600);
+  --color-border: var(--color-slate-200);
+  --color-ring: var(--color-blue-600);
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; }
+  :focus-visible { @apply rounded-md outline-2 outline-offset-4 outline-ring; }
+  button:enabled { cursor: pointer; }
+  svg { flex-shrink: 0; }
+}
