@@ -1,0 +1,25 @@
+{
+  "thesis_id": "11111111-1111-4111-8111-111111111111",
+  "field": "Hệ thống thông tin quản lý",
+  "topic": "Hệ thống quản lý tồn kho ứng dụng dự báo nhu cầu bằng XGBoost",
+  "technologies": [
+    "PostgreSQL",
+    "FastAPI",
+    "React",
+    "TypeScript",
+    "Python",
+    "XGBoost",
+    "Prophet",
+    "Docker",
+    "Tailwind CSS",
+    "REST API"
+  ],
+  "methodology": "Design Science Research kết hợp thực nghiệm đối chứng trên dữ liệu bán hàng",
+  "key_objectives": [
+    "Giảm sai lệch dữ liệu tồn kho thông qua cơ chế đối soát mã vạch và nhật ký biến động bất biến.",
+    "Xây dựng mô hình dự báo nhu cầu bán hàng ngắn hạn sử dụng XGBoost với độ chính xác cao hơn",
+    "Tự động cảnh báo điểm đặt hàng lại (Reorder Point) giúp giảm thiểu rủi ro hết hàng vào giờ cao điểm.",
+    "Đánh giá hiệu quả hệ thống thông qua thực nghiệm đối chứng trên dữ liệu bán hàng thực tế."
+  ],
+  "summary": "Nghiên cứu này đề xuất và xây dựng hệ thống quản lý tồn kho thông minh ứng dụng mô hình dự báo nhu cầu XGBoost cho doanh nghiệp bán lẻ vừa và nhỏ tại Việt Nam. Bài toán cốt lõi là giảm sai lệch dữ liệu tồn kho giữa hệ thống và thực tế, đồng thời hạn chế tình trạng đứt gãy chuỗi cung ứng hoặc dư thừa hàng hóa Hệ thống được phát triển theo kiến trúc hiện đại gồm backend FastAPI bằng Python, cơ sở dữ liệu PostgreSQL kết hợp lưu trữ lịch sử giao dịch theo thời gian thực, giao diện quản trị React với TypeScript và Tailwind CSS. Mô-đun dự báo được huấn luyện trên dữ liệu bán hàng 24 tháng của chuỗi cửa hàng mẫu. Kết quả thực nghiệm đối chứng trong 8 tuần cho thấy sai số dự báo MAPE giảm từ 21,4% xuống còn 11,8%, sai lệch kiểm kê giảm 42% so với quy trình thủ công bằng bảng tính."
+}
