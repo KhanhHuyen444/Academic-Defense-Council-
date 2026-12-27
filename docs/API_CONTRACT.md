@@ -91,6 +91,9 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
 ```
 
 ### 4.3. Khởi tạo phiên phản biện (Huyền) — `POST /defense/start`
+
+> **Hợp đồng nội bộ Backend ↔ AI Service (Stateless AI Service).** Không áp dụng cho DTO Frontend ↔ Backend (§6, §7) và không làm thay đổi MOCK envelope v1 (§7.7).
+
 **Request:**
 ```json
 {
@@ -117,11 +120,35 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
     "input_tokens": 620,
     "output_tokens": 45,
     "latency_ms": 1120
+  },
+  "tech_logs": [
+    {
+      "call_id": "uuid",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 620,
+      "output_tokens": 45,
+      "latency_ms": 1120,
+      "phase": "QUESTION_GENERATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": "RESEARCH_AGENT",
+      "strategy": "OPENING"
+    }
+  ],
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState" }
   }
 }
 ```
 
 ### 4.4. Xử lý câu trả lời & sinh câu hỏi thích ứng (Huyền) — `POST /defense/respond`
+
+> **Hợp đồng nội bộ Backend ↔ AI Service (Stateless AI Service).** Backend gửi lại `state_snapshot` đã lưu từ lượt trước và lưu `state_snapshot` mới sau khi phản hồi thành công; `should_end_session` luôn là `false` trong giai đoạn demo (Manual End do Backend quản lý).
+> Mapping `answer_assessment` từ phân loại nội bộ: `ADEQUATE -> M1_ADEQUATE`, `PARTIAL -> M2_PARTIAL`, `VAGUE -> M3_VAGUE`, `EVASIVE -> M4_EVASIVE`, `CONTRADICTORY -> M5_CONTRADICTORY`.
+
 **Request:**
 ```json
 {
@@ -129,7 +156,12 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
   "thesis_id": "uuid",
   "turn_id": "uuid",
   "student_answer": "Nâng cao độ chính xác của dữ liệu tồn kho.",
-  "input_mode": "CHAT"
+  "input_mode": "CHAT",
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState từ lượt trước" }
+  }
 }
 ```
 **Response:**
@@ -150,9 +182,75 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
     "input_tokens": 980,
     "output_tokens": 72,
     "latency_ms": 1450
+  },
+  "tech_logs": [
+    {
+      "call_id": "uuid-classifier",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 710,
+      "output_tokens": 54,
+      "latency_ms": 820,
+      "phase": "ANSWER_CLASSIFICATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": null,
+      "strategy": null
+    },
+    {
+      "call_id": "uuid",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 980,
+      "output_tokens": 72,
+      "latency_ms": 1450,
+      "phase": "QUESTION_GENERATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": "RESEARCH_AGENT",
+      "strategy": "CLARIFY"
+    }
+  ],
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState đã cập nhật" }
   }
 }
 ```
+
+#### Error Response Schema và HTTP Status / Error Codes (§4.3–4.4 — Backend ↔ AI Service)
+
+Khi xử lý thất bại, `/defense/start` và `/defense/respond` trả về JSON lỗi kiểm soát (không lộ stack trace, API key hay prompt nội bộ) và vẫn bảo toàn `tech_logs` đã phát sinh trong request:
+
+```json
+{
+  "error": {
+    "code": "LLM_TIMEOUT",
+    "message": "Yêu cầu tới mô hình AI bị quá thời gian phản hồi."
+  },
+  "tech_logs": []
+}
+```
+
+| HTTP | `error.code` | Ý nghĩa |
+|---:|---|---|
+| 400 | `INVALID_INPUT` | Request thiếu trường, sai kiểu dữ liệu hoặc sai ràng buộc đầu vào (`condition != "C"`, `max_followups_per_topic` ngoài `1..3`) |
+| 400 | `INVALID_STATE_SNAPSHOT` | `state_snapshot` thiếu, `schema_version != 1`, thiếu trường bắt buộc của `SharedState`/`DomainContext`/`TurnRecord` hoặc sai invariant lịch sử/RAG |
+| 400 | `STATE_ID_MISMATCH` | `session_id` hoặc `thesis_id` trong request không khớp `state_snapshot` |
+| 409 | `TURN_CONFLICT` | `turn_id` không khớp lượt đang chờ của `state_snapshot` |
+| 409 | `TURN_ALREADY_ANSWERED` | Lượt hỏi đã có câu trả lời trước đó |
+| 422 | `RAG_EMPTY_CHUNKS` | Không truy xuất được đoạn trích dẫn phù hợp trong `pgvector` |
+| 429 | `LLM_RATE_LIMIT` | Nhà cung cấp AI giới hạn tần suất gọi |
+| 500 | `INTERNAL_ERROR` | Lỗi xử lý nội bộ tại AI Service |
+| 502 | `RAG_THESIS_MISMATCH` | Kết quả retrieval trả sai `thesis_id` |
+| 502 | `INVALID_LLM_OUTPUT` | Output JSON từ LLM không đúng schema |
+| 502 | `CITATION_VALIDATION_FAILED` | Câu hỏi LLM sinh ra có trích dẫn nguồn không hợp lệ |
+| 502 | `LLM_PROVIDER_ERROR` | Lỗi xử lý chung từ nhà cung cấp AI |
+| 503 | `RAG_RETRIEVAL_UNAVAILABLE` | Dịch vụ truy xuất RAG tạm thời không khả dụng |
+| 503 | `LLM_UNAVAILABLE` | Dịch vụ mô hình AI tạm thời không khả dụng |
+| 503 | `LLM_PROVIDER_MISCONFIGURED` | Cấu hình kết nối nhà cung cấp AI chưa hợp lệ |
+| 504 | `LLM_TIMEOUT` | Quá thời gian chờ phản hồi từ mô hình AI |
 
 ### 4.5. AI Assessment theo Rubric 3 (Tuyền) — `POST /assessment/evaluate`
 **Request:**
