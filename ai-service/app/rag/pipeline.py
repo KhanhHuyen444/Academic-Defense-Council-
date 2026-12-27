@@ -91,7 +91,25 @@ class InvalidPDFError(ValueError):
 
 
 class EmbeddingValidationError(RuntimeError):
-    """Vector embedding thiếu hoặc sai số chiều quy định."""
+    """Vector embedding thiếu, sai số chiều quy định hoặc là zero vector."""
+
+
+class RetrievalResultValidationError(RuntimeError):
+    """Kết quả trả về từ vector store không hợp lệ (ví dụ score không hữu hạn)."""
+
+
+def _validate_embedding_vector(emb: Sequence[float], label: str) -> None:
+    if len(emb) != EXPECTED_EMBEDDING_DIM:
+        raise EmbeddingValidationError(
+            f"{label} sai kích thước ({len(emb)} != {EXPECTED_EMBEDDING_DIM})."
+        )
+    if not all(
+        not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+        for v in emb
+    ):
+        raise EmbeddingValidationError(f"{label} chứa giá trị không hữu hạn.")
+    if not any(v != 0.0 for v in emb):
+        raise EmbeddingValidationError(f"{label} không được là zero vector.")
 
 
 def _validate_chunks_and_embeddings(
@@ -106,12 +124,7 @@ def _validate_chunks_and_embeddings(
     for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
         if not chunk.content or not chunk.content.strip():
             raise InvalidPDFError(f"Chunk tại vị trí {idx} bị rỗng.")
-        if len(emb) != EXPECTED_EMBEDDING_DIM:
-            raise EmbeddingValidationError(
-                f"Embedding tại vị trí {idx} sai kích thước ({len(emb)} != {EXPECTED_EMBEDDING_DIM})."
-            )
-        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in emb):
-            raise EmbeddingValidationError(f"Embedding tại vị trí {idx} chứa giá trị không hữu hạn.")
+        _validate_embedding_vector(emb, f"Embedding tại vị trí {idx}")
 
 
 def ingest_document(
@@ -180,10 +193,7 @@ def retrieve_chunks(
 
     emb_model = embedder or get_embedder()
     query_emb = emb_model.embed_query(cleaned_query)
-    if len(query_emb) != EXPECTED_EMBEDDING_DIM or not all(
-        isinstance(v, (int, float)) and math.isfinite(v) for v in query_emb
-    ):
-        raise EmbeddingValidationError("Query embedding không hợp lệ hoặc sai kích thước 384.")
+    _validate_embedding_vector(query_emb, "Query embedding")
 
     chunks = search_similar_chunks(
         thesis_id=canonical_thesis_id,
@@ -191,4 +201,13 @@ def retrieve_chunks(
         top_k=top_k,
         database_url=database_url,
     )
+    for chunk in chunks:
+        if (
+            isinstance(chunk.score, bool)
+            or not isinstance(chunk.score, (int, float))
+            or not math.isfinite(chunk.score)
+        ):
+            raise RetrievalResultValidationError(
+                f"Chunk {chunk.chunk_id} trả về từ retrieval có score không hữu hạn."
+            )
     return RetrieveResponse(thesis_id=canonical_thesis_id, chunks=chunks)

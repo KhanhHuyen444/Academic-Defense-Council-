@@ -19,11 +19,13 @@ from app.adapters.llm_adapter import (
     LLMTimeoutError,
     LLMTransientError,
 )
+from app.agents.data_loader import InputValidationError
 from app.models.state import validate_non_nil_uuid
 from app.rag.pipeline import (
     EmbeddingValidationError,
     IngestResponse,
     InvalidPDFError,
+    RetrievalResultValidationError,
     RetrieveResponse,
     ingest_document,
     retrieve_chunks,
@@ -121,7 +123,7 @@ def get_retrieve_fn() -> RetrieveFn:
 def _validate_pdf_file(raw_path: str, allowed_roots: List[Path]) -> Path:
     try:
         resolved = Path(raw_path).resolve()
-    except OSError as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         raise RAGAPIError(
             status_code=400,
             error_code="INVALID_FILE_PATH",
@@ -134,7 +136,7 @@ def _validate_pdf_file(raw_path: str, allowed_roots: List[Path]) -> Path:
             if resolved.is_relative_to(root.resolve()):
                 is_allowed = True
                 break
-        except ValueError:
+        except (OSError, RuntimeError, ValueError):
             continue
 
     if not is_allowed:
@@ -233,7 +235,7 @@ def _map_rag_exception(exc: Exception) -> RAGAPIError:
             error_code="LLM_PROVIDER_MISCONFIGURED",
             message="Cấu hình nhà cung cấp AI chưa hợp lệ hoặc chưa sẵn sàng.",
         )
-    if isinstance(exc, (LLMResponseValidationError, json.JSONDecodeError, ValidationError)):
+    if isinstance(exc, (LLMResponseValidationError, json.JSONDecodeError, ValidationError, InputValidationError)):
         return RAGAPIError(
             status_code=502,
             error_code="INVALID_DOMAIN_CONTEXT",
@@ -245,11 +247,11 @@ def _map_rag_exception(exc: Exception) -> RAGAPIError:
             error_code="LLM_PROVIDER_ERROR",
             message="Lỗi xử lý từ nhà cung cấp mô hình AI.",
         )
-    if _is_db_exception(exc):
+    if isinstance(exc, RetrievalResultValidationError) or _is_db_exception(exc):
         return RAGAPIError(
             status_code=503,
             error_code="RAG_DB_ERROR",
-            message="Lỗi kết nối hoặc giao dịch cơ sở dữ liệu vector.",
+            message="Lỗi kết nối hoặc dữ liệu trả về từ cơ sở dữ liệu vector.",
         )
 
     # Bắt lỗi PDF parser (pypdf / pymupdf) dựa trên module/tên lớp hoặc lỗi đọc PDF

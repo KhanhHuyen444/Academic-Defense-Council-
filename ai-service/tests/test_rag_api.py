@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -16,18 +17,22 @@ if str(AI_SERVICE_ROOT) not in sys.path:
 from app.adapters.llm_adapter import (
     BaseLLMAdapter,
     LLMAuthenticationError,
+    LLMConfigurationError,
     LLMResponse,
     LLMTimeoutError,
     LLMTransientError,
     TechnicalLogger,
 )
+from app.agents.data_loader import InputValidationError
 from app.main import app
 from app.models.state import DomainContext
+from app.rag.domain_extractor import extract_domain_context
 from app.rag.pdf_parser import PageContent
 from app.rag.pipeline import (
     EmbeddingValidationError,
     IngestResponse,
     InvalidPDFError,
+    RetrievalResultValidationError,
     RetrieveResponse,
     ingest_document,
     retrieve_chunks,
@@ -40,20 +45,22 @@ THESIS_B = "22222222-2222-4222-8222-222222222222"
 
 
 class _FakeEmbedder:
-    def __init__(self, dim: int = 384) -> None:
+    def __init__(self, dim: int = 384, value: float = 0.1) -> None:
         self._dim = dim
+        self._value = value
 
     def embed_texts(self, texts: List[str], **_kw) -> List[List[float]]:
-        return [[0.1] * self._dim for _ in texts]
+        return [[self._value] * self._dim for _ in texts]
 
     def embed_query(self, _query: str, **_kw) -> List[float]:
-        return [0.1] * self._dim
+        return [self._value] * self._dim
 
 
 class _MockLLMAdapter(BaseLLMAdapter):
     def __init__(self, outcomes: List[object]) -> None:
         super().__init__(technical_logger=TechnicalLogger())
         self._outcomes = list(outcomes)
+        self.prompts_sent: List[Dict[str, str]] = []
 
     def generate(
         self,
@@ -66,6 +73,7 @@ class _MockLLMAdapter(BaseLLMAdapter):
         agent_role=None,
         strategy=None,
     ) -> LLMResponse:
+        self.prompts_sent.append({"system_prompt": system_prompt, "user_prompt": user_prompt})
         nxt = self._outcomes.pop(0)
         if isinstance(nxt, Exception):
             raise nxt
@@ -310,23 +318,31 @@ class TestRAGAPI(unittest.TestCase):
             self.assertEqual(db_store[THESIS_A][0]["chunk_id"], "old-chunk-1")
 
             # 2) Sai embedding dimension (128 != 384) -> EmbeddingValidationError trước khi gọi LLM & DB
-            valid_llm = _MockLLMAdapter(
-                [
-                    {
-                        "field": "CNTT",
-                        "topic": "Tồn kho",
-                        "technologies": ["Python"],
-                        "methodology": "DSR",
-                        "key_objectives": ["Mục tiêu 1"],
-                        "summary": "Tóm tắt hợp lệ đủ thông tin.",
-                    }
-                ]
-            )
+            valid_payload = {
+                "thesis_id": THESIS_A,
+                "field": "CNTT",
+                "topic": "Tồn kho",
+                "technologies": ["Python"],
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu 1"],
+                "summary": "Tóm tắt hợp lệ đủ thông tin.",
+            }
+            valid_llm = _MockLLMAdapter([valid_payload])
             with self.assertRaises(EmbeddingValidationError):
                 ingest_document(
                     thesis_id=THESIS_A,
                     file_path="ignored.pdf",
                     embedder=_FakeEmbedder(dim=128),
+                    llm_adapter=valid_llm,
+                )
+            upsert_mock.assert_not_called()
+
+            # 2b) Zero vector -> EmbeddingValidationError trước khi gọi LLM & DB
+            with self.assertRaises(EmbeddingValidationError):
+                ingest_document(
+                    thesis_id=THESIS_A,
+                    file_path="ignored.pdf",
+                    embedder=_FakeEmbedder(dim=384, value=0.0),
                     llm_adapter=valid_llm,
                 )
             upsert_mock.assert_not_called()
@@ -441,6 +457,175 @@ class TestRAGAPI(unittest.TestCase):
                 self.assertNotIn(secret_token, dumped)
                 self.assertNotIn("Traceback", dumped)
                 self.assertNotIn(str(root), dumped)
+
+    def test_domain_context_strict_validation_pii_sanitization_and_missing_api_key(self):
+        pages_with_pii = [
+            PageContent(
+                page_number=1,
+                text=(
+                    "Sinh viên thực hiện: Nguyễn Thái Bình\n"
+                    "Email: binh@example.com, SĐT: 0901234567\n"
+                    "Đề tài xây dựng hệ thống dự báo tồn kho bằng XGBoost và PostgreSQL."
+                ),
+            )
+        ]
+
+        # 1) Thiếu/null/wrong-type/mismatched thesis_id -> reject & không ghi DB
+        bad_domain_outputs: List[Dict[str, Any]] = [
+            # Thiếu thesis_id
+            {
+                "field": "CNTT",
+                "topic": "Tồn kho",
+                "technologies": ["Python"],
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu"],
+                "summary": "Tóm tắt.",
+            },
+            # Null field
+            {
+                "thesis_id": THESIS_A,
+                "field": None,
+                "topic": "Tồn kho",
+                "technologies": ["Python"],
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu"],
+                "summary": "Tóm tắt.",
+            },
+            # Wrong-type field (int thay cho str)
+            {
+                "thesis_id": THESIS_A,
+                "field": 12345,
+                "topic": "Tồn kho",
+                "technologies": ["Python"],
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu"],
+                "summary": "Tóm tắt.",
+            },
+            # Wrong-type technologies (str thay cho list)
+            {
+                "thesis_id": THESIS_A,
+                "field": "CNTT",
+                "topic": "Tồn kho",
+                "technologies": "Python",
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu"],
+                "summary": "Tóm tắt.",
+            },
+            # Mismatched thesis_id (THESIS_B != THESIS_A) -> không tự ghi đè
+            {
+                "thesis_id": THESIS_B,
+                "field": "CNTT",
+                "topic": "Tồn kho",
+                "technologies": ["Python"],
+                "methodology": "DSR",
+                "key_objectives": ["Mục tiêu"],
+                "summary": "Tóm tắt.",
+            },
+        ]
+
+        with (
+            patch("app.rag.pipeline.parse_pdf", return_value=pages_with_pii),
+            patch("app.rag.pipeline.upsert_document_chunks") as upsert_mock,
+        ):
+            for bad_payload in bad_domain_outputs:
+                llm = _MockLLMAdapter([bad_payload])
+                with self.assertRaises((InputValidationError, ValueError)):
+                    ingest_document(
+                        thesis_id=THESIS_A,
+                        file_path="ignored.pdf",
+                        embedder=_FakeEmbedder(dim=384),
+                        llm_adapter=llm,
+                    )
+            upsert_mock.assert_not_called()
+
+            # 2) Valid 7-field JSON nhưng có PII -> prompt gửi LLM và DomainContext đầu ra đều đã ẩn PII
+            ok_llm = _MockLLMAdapter(
+                [
+                    {
+                        "thesis_id": THESIS_A,
+                        "field": "Hệ thống thông tin quản lý",
+                        "topic": "Dự báo tồn kho - Sinh viên thực hiện: Nguyễn Thái Bình",
+                        "technologies": ["Python", "XGBoost"],
+                        "methodology": "DSR",
+                        "key_objectives": ["Liên hệ binh@example.com để nhận cảnh báo 0901234567"],
+                        "summary": "Tóm tắt khóa luận hợp lệ.",
+                    }
+                ]
+            )
+            res = ingest_document(
+                thesis_id=THESIS_A,
+                file_path="ignored.pdf",
+                embedder=_FakeEmbedder(dim=384),
+                llm_adapter=ok_llm,
+            )
+            upsert_mock.assert_called_once()
+            sent_prompt = ok_llm.prompts_sent[0]["user_prompt"]
+            self.assertNotIn("Nguyễn Thái Bình", sent_prompt)
+            self.assertNotIn("binh@example.com", sent_prompt)
+            self.assertNotIn("0901234567", sent_prompt)
+            self.assertNotIn("Nguyễn Thái Bình", res.domain_context.topic)
+            self.assertNotIn("binh@example.com", res.domain_context.key_objectives[0])
+            self.assertNotIn("0901234567", res.domain_context.key_objectives[0])
+
+        # 3) Missing / placeholder API key -> LLMConfigurationError & mapped 503 ở router
+        with patch.dict(os.environ, {"LLM_API_KEY": ""}, clear=False):
+            with self.assertRaises(LLMConfigurationError):
+                extract_domain_context(pages_with_pii, thesis_id=THESIS_A, adapter=None)
+
+    def test_zero_query_vector_non_finite_score_and_path_resolution_errors(self):
+        # 1) Zero vector ở retrieval
+        with self.assertRaises(EmbeddingValidationError):
+            retrieve_chunks(
+                thesis_id=THESIS_A,
+                query="phương pháp",
+                top_k=4,
+                embedder=_FakeEmbedder(dim=384, value=0.0),
+            )
+
+        # 2) Non-finite score (NaN / inf) ở retrieval
+        for bad_score in (float("nan"), float("inf"), float("-inf")):
+            bad_chunk = RagRetrievedChunk(
+                chunk_id="a10f22c1-a1c6-4d1f-8b67-5ae95aea9604",
+                page_number=2,
+                content="Nội dung hợp lệ",
+                score=bad_score,
+            )
+            with patch("app.rag.pipeline.search_similar_chunks", return_value=[bad_chunk]):
+                with self.assertRaises(RetrievalResultValidationError):
+                    retrieve_chunks(
+                        thesis_id=THESIS_A,
+                        query="phương pháp",
+                        top_k=4,
+                        embedder=_FakeEmbedder(dim=384),
+                    )
+
+        # Kiểm tra router map RetrievalResultValidationError -> 503 RAG_DB_ERROR
+        app.dependency_overrides[get_retrieve_fn] = lambda: (
+            lambda **_kw: (_ for _ in ()).throw(RetrievalResultValidationError("NaN score secret_path"))
+        )
+        r_score = self.client.post("/rag/retrieve", json={"thesis_id": THESIS_A, "query": "test"})
+        self.assertEqual(r_score.status_code, 503)
+        self.assertEqual(r_score.json()["error"]["code"], "RAG_DB_ERROR")
+        self.assertNotIn("secret_path", json.dumps(r_score.json()))
+
+        # 3) Path.resolve() raise RuntimeError (symlink loop) hoặc OSError -> 400 INVALID_FILE_PATH không lộ path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            app.dependency_overrides[get_allowed_pdf_roots] = lambda: [root]
+
+            for path_err in (
+                RuntimeError(f"Symlink loop at {root}/secret_loop.pdf"),
+                OSError(f"Invalid path at {root}/bad.pdf"),
+            ):
+                with patch("app.rag.router.Path.resolve", side_effect=path_err):
+                    r_path = self.client.post(
+                        "/rag/ingest",
+                        json={"thesis_id": THESIS_A, "file_path": str(root / "loop.pdf")},
+                    )
+                self.assertEqual(r_path.status_code, 400)
+                self.assertEqual(r_path.json()["error"]["code"], "INVALID_FILE_PATH")
+                self.assertNotIn(str(root), json.dumps(r_path.json()))
+                self.assertNotIn("Traceback", json.dumps(r_path.json()))
 
 
 if __name__ == "__main__":
