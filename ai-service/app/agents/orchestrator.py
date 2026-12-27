@@ -345,6 +345,10 @@ class DefenseOrchestrator:
             domain_context=state.domain_context,
             retrieved_chunks=classification_chunks,
             history=state.history[:-1],
+            current_evidence_chunks=latest_turn.evidence_chunks,
+            current_topic=state.current_topic,
+            current_agent_role=latest_turn.agent_role,
+            current_strategy=latest_turn.strategy,
         )
 
         # 2. Chọn strategy & chủ đề/agent tiếp theo hoàn toàn bằng code

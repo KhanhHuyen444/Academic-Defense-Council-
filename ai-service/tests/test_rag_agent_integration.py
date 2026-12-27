@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
@@ -10,7 +11,8 @@ if str(AI_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_SERVICE_ROOT))
 
 from app.adapters.llm_adapter import BaseLLMAdapter, LLMResponse, TechnicalLogger
-from app.agents.prompts import build_question_prompt
+from app.agents.data_loader import InputValidationError
+from app.agents.prompts import build_classifier_prompt, build_question_prompt
 from app.agents.rag_retriever import (
     EmptyRetrievalResultError,
     RetrievalExecutionError,
@@ -443,13 +445,158 @@ class TestRAGMultiAgentIntegration(unittest.TestCase):
         self.assertIn("[ĐÃ ẨN EMAIL]", user_prompt)
         self.assertIn("[ĐÃ ẨN SĐT]", user_prompt)
 
-    def test_smoke_d2_script_defines_eight_attempt_limit_without_mock_fallback(self):
+    def test_classifier_receives_evidence_after_500_chars_and_turn_citations(self):
+        prefix = "Bối cảnh mở đầu nghiên cứu quản lý tồn kho bán lẻ vừa và nhỏ tại Việt Nam. " * 7  # > 500 chars
+        self.assertGreater(len(prefix), 500)
+        cited_tail = "SAI_LỆCH_QUAN_TRỌNG_Ở_KÝ_TỰ_550 giúp đánh giá trực tiếp độ chính xác dự báo."
+        long_content = prefix + cited_tail
+        self.assertLess(len(long_content), 700)
+
+        long_chunk = RagRetrievedChunk(
+            chunk_id=CHUNK_RESEARCH_P3,
+            page_number=3,
+            content=long_content,
+            score=0.92,
+        )
+        retriever = _ScriptedRetriever(
+            lambda **kw: RetrieveResponse(thesis_id=kw["thesis_id"], chunks=[long_chunk])
+        )
+        adapter = _IntegrationMockAdapter(
+            [
+                {
+                    "raw_ai_question": "Chỉ số đánh giá độ chính xác dự báo hoạt động như thế nào?",
+                    "evidence_chunks": [
+                        {
+                            "chunk_id": CHUNK_RESEARCH_P3,
+                            "page_number": 3,
+                            "snippet": cited_tail,
+                        }
+                    ],
+                },
+                {
+                    "classification": "PARTIAL",
+                    "rationale": "Chưa giải thích chỉ số ở đoạn sau ký tự 500",
+                    "missing_aspects": ["ngưỡng sai lệch"],
+                    "probe_opportunities": [],
+                    "contradiction_detected": False,
+                },
+                {
+                    "raw_ai_question": "Em hãy làm rõ ngưỡng sai lệch được dùng để đánh giá?",
+                    "evidence_chunks": [
+                        {
+                            "chunk_id": CHUNK_RESEARCH_P3,
+                            "page_number": 3,
+                            "snippet": cited_tail,
+                        }
+                    ],
+                },
+            ]
+        )
+        orch = DefenseOrchestrator(adapter=adapter, retriever_fn=retriever, top_k=4)
+        r1 = orch.start_session(self.state)
+        orch.respond_turn(r1.next_state, "Hệ thống giúp giảm sai lệch tồn kho.")
+
+        cls_call = [c for c in adapter.calls if c["phase"] == "ANSWER_CLASSIFICATION"][0]
+        cls_prompt = cls_call["user_prompt"]
+        # Bằng chứng sau ký tự 500 phải còn nguyên vẹn trong cả evidence_chunks và question_citations
+        self.assertIn("SAI_LỆCH_QUAN_TRỌNG_Ở_KÝ_TỰ_550", cls_prompt)
+        self.assertIn("question_citations", cls_prompt)
+        self.assertIn("research_problem", cls_prompt)
+        self.assertIn("RESEARCH_AGENT", cls_prompt)
+        self.assertIn("OPENING", cls_prompt)
+
+        # Kiểm tra ưu tiên chunk đã trích dẫn khi danh sách retrieved_chunks > 4
+        from app.models.state import EvidenceChunk
+
+        five_chunks = normalize_retrieved_chunks(
+            [
+                RagRetrievedChunk(chunk_id=CHUNK_CLARIFY_P2, page_number=2, content="A", score=0.99),
+                RagRetrievedChunk(chunk_id=CHUNK_METHOD_P5, page_number=5, content="B", score=0.95),
+                RagRetrievedChunk(chunk_id=CHUNK_CRITICAL_P8, page_number=8, content="C", score=0.90),
+                RagRetrievedChunk(
+                    chunk_id="66666666-6666-4666-8666-666666666666",
+                    page_number=9,
+                    content="D",
+                    score=0.85,
+                ),
+                RagRetrievedChunk(chunk_id=CHUNK_RESEARCH_P3, page_number=3, content=long_content, score=0.40),
+            ]
+        )
+        _, pri_prompt = build_classifier_prompt(
+            current_question="Q?",
+            student_answer="A",
+            domain_context=self.domain,
+            retrieved_chunks=five_chunks,
+            current_evidence_chunks=[
+                EvidenceChunk(chunk_id=CHUNK_RESEARCH_P3, page_number=3, snippet=cited_tail)
+            ],
+        )
+        self.assertIn(CHUNK_RESEARCH_P3, pri_prompt)
+        self.assertIn("SAI_LỆCH_QUAN_TRỌNG_Ở_KÝ_TỰ_550", pri_prompt)
+
+    def test_smoke_d2_requires_real_domain_json_and_rejects_mismatch_before_gemini(self):
         from tests import smoke_d2_rag_integration
 
         self.assertEqual(smoke_d2_rag_integration.MAX_API_ATTEMPTS, 8)
-        with patch.object(smoke_d2_rag_integration, "_discover_ingested_thesis", return_value=None):
-            with self.assertRaises(RuntimeError):
-                smoke_d2_rag_integration.run_live_d2_smoke()
+
+        with patch.object(smoke_d2_rag_integration, "get_llm_adapter") as mock_get_adapter:
+            # 1) Bắt buộc --domain-json, không tự tạo DomainContext mẫu
+            with self.assertRaises(ValueError):
+                smoke_d2_rag_integration.run_live_d2_smoke(thesis_id=THESIS_ID, domain_json=None)
+            mock_get_adapter.assert_not_called()
+
+            # 2) File không tồn tại
+            with self.assertRaises(FileNotFoundError):
+                smoke_d2_rag_integration.run_live_d2_smoke(
+                    thesis_id=THESIS_ID,
+                    domain_json="khong_ton_tai_domain.json",
+                )
+            mock_get_adapter.assert_not_called()
+
+            with tempfile.TemporaryDirectory() as tmp:
+                domain_file = Path(tmp) / "domain.json"
+                domain_file.write_text(self.domain.model_dump_json(), encoding="utf-8")
+
+                # 3) Mismatch giữa --thesis-id và DomainContext.thesis_id -> reject trước khi gọi Gemini (không ghi đè)
+                other_id = "99999999-9999-4999-8999-999999999999"
+                with self.assertRaises(ValueError):
+                    smoke_d2_rag_integration.run_live_d2_smoke(
+                        thesis_id=other_id,
+                        domain_json=str(domain_file),
+                    )
+                mock_get_adapter.assert_not_called()
+
+                # 4) Mismatch giữa thesis_id trong DB và DomainContext.thesis_id khi không truyền --thesis-id
+                with patch.object(
+                    smoke_d2_rag_integration,
+                    "_discover_ingested_thesis",
+                    return_value=other_id,
+                ):
+                    with self.assertRaises(ValueError):
+                        smoke_d2_rag_integration.run_live_d2_smoke(domain_json=str(domain_file))
+                mock_get_adapter.assert_not_called()
+
+                # 5) DB chưa có dữ liệu -> RuntimeError trước khi gọi Gemini
+                with patch.object(
+                    smoke_d2_rag_integration,
+                    "_discover_ingested_thesis",
+                    return_value=None,
+                ):
+                    with self.assertRaises(RuntimeError):
+                        smoke_d2_rag_integration.run_live_d2_smoke(domain_json=str(domain_file))
+                mock_get_adapter.assert_not_called()
+
+                # 6) DomainContext sai schema (thiếu trường bắt buộc) -> InputValidationError trước khi gọi Gemini
+                bad_file = Path(tmp) / "bad_domain.json"
+                bad_data = self.domain.model_dump()
+                del bad_data["summary"]
+                bad_file.write_text(json.dumps(bad_data), encoding="utf-8")
+                with self.assertRaises(InputValidationError):
+                    smoke_d2_rag_integration.run_live_d2_smoke(
+                        thesis_id=THESIS_ID,
+                        domain_json=str(bad_file),
+                    )
+                mock_get_adapter.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -16,8 +16,9 @@ if str(AI_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_SERVICE_ROOT))
 
 from app.adapters.llm_adapter import TechnicalLogger, get_llm_adapter, load_ai_service_env
+from app.agents.data_loader import validate_domain_context_raw
 from app.agents.orchestrator import DefenseOrchestrator
-from app.models.state import DomainContext, SharedState
+from app.models.state import SharedState, validate_non_nil_uuid
 from app.rag.vector_store import _connect
 
 MAX_API_ATTEMPTS = 8
@@ -41,27 +42,34 @@ def _discover_ingested_thesis() -> Optional[str]:
 
 def run_live_d2_smoke(thesis_id: Optional[str] = None, domain_json: Optional[str] = None) -> None:
     load_ai_service_env()
-    resolved_thesis_id = thesis_id or _discover_ingested_thesis()
-    if not resolved_thesis_id:
-        raise RuntimeError(
-            "Không tìm thấy luận văn nào đã ingest trong bảng document_chunks (pgvector). "
-            "Cần ingest ít nhất 1 PDF qua POST /rag/ingest trước khi chạy smoke D2.1."
-        )
+    if not domain_json or not str(domain_json).strip():
+        raise ValueError("Bắt buộc truyền --domain-json trỏ tới file DomainContext thực tế.")
 
-    if domain_json:
-        raw_domain = json.loads(Path(domain_json).read_text(encoding="utf-8"))
-        raw_domain["thesis_id"] = resolved_thesis_id
-        domain_context = DomainContext.model_validate(raw_domain)
+    domain_path = Path(domain_json)
+    if not domain_path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy file DomainContext: {domain_path}")
+
+    raw_domain = json.loads(domain_path.read_text(encoding="utf-8"))
+    domain_context = validate_domain_context_raw(raw_domain)
+
+    if thesis_id is not None:
+        canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
+        if canonical_thesis_id != domain_context.thesis_id.lower():
+            raise ValueError(
+                f"thesis_id ({canonical_thesis_id}) không khớp với thesis_id trong DomainContext ({domain_context.thesis_id})"
+            )
+        resolved_thesis_id = canonical_thesis_id
     else:
-        domain_context = DomainContext(
-            thesis_id=resolved_thesis_id,
-            field="Hệ thống thông tin quản lý",
-            topic="Khóa luận tốt nghiệp đã ingest trong pgvector",
-            technologies=["Python", "FastAPI", "PostgreSQL"],
-            methodology="Nghiên cứu thực nghiệm và phát triển hệ thống",
-            key_objectives=["Giải quyết bài toán thực tiễn của đề tài"],
-            summary="Phiên kiểm thử tích hợp Adaptive RAG và Multi-Agent trên dữ liệu pgvector thật.",
-        )
+        resolved_thesis_id = _discover_ingested_thesis()
+        if not resolved_thesis_id:
+            raise RuntimeError(
+                "Không tìm thấy luận văn nào đã ingest trong bảng document_chunks (pgvector). "
+                "Cần ingest ít nhất 1 PDF qua POST /rag/ingest trước khi chạy smoke D2.1."
+            )
+        if resolved_thesis_id.lower() != domain_context.thesis_id.lower():
+            raise ValueError(
+                f"thesis_id trong pgvector ({resolved_thesis_id}) không khớp với thesis_id trong DomainContext ({domain_context.thesis_id})"
+            )
 
     state = SharedState(
         session_id="dddd4444-4444-4444-8444-444444444444",
@@ -131,6 +139,6 @@ def run_live_d2_smoke(thesis_id: Optional[str] = None, domain_json: Optional[str
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Live D2.1 RAG + Multi-Agent Smoke Test")
     parser.add_argument("--thesis-id", default=None, help="UUID luận văn đã ingest trong pgvector")
-    parser.add_argument("--domain-json", default=None, help="Đường dẫn JSON DomainContext thực tế")
+    parser.add_argument("--domain-json", required=True, help="Đường dẫn JSON DomainContext thực tế (bắt buộc)")
     args = parser.parse_args()
     run_live_d2_smoke(thesis_id=args.thesis_id, domain_json=args.domain_json)

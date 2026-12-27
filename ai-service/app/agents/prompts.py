@@ -6,6 +6,7 @@ from app.agents.data_loader import sanitize_domain_context_for_llm, sanitize_pii
 from app.models.state import (
     AgentRole,
     DomainContext,
+    EvidenceChunk,
     RetrievedChunk,
     SharedState,
     StrategyType,
@@ -98,7 +99,7 @@ Nguyên tắc đánh giá:
 
 DEFAULT_MAX_RAG_CHUNKS = 4
 DEFAULT_MAX_CHARS_PER_CHUNK = 700
-DEFAULT_CLASSIFIER_MAX_CHARS_PER_CHUNK = 500
+DEFAULT_CLASSIFIER_MAX_CHARS_PER_CHUNK = DEFAULT_MAX_CHARS_PER_CHUNK
 
 
 @dataclass(frozen=True)
@@ -264,7 +265,12 @@ def build_classifier_prompt(
     domain_context: DomainContext,
     retrieved_chunks: Sequence[RetrievedChunk],
     recent_history_summary: Sequence[Dict[str, object]] | None = None,
-    max_chunks: int = 4,
+    current_evidence_chunks: Sequence[EvidenceChunk] = (),
+    current_topic: str | None = None,
+    current_agent_role: AgentRole | None = None,
+    current_strategy: StrategyType | None = None,
+    max_chunks: int = DEFAULT_MAX_RAG_CHUNKS,
+    max_chars_per_chunk: int = DEFAULT_MAX_CHARS_PER_CHUNK,
 ) -> Tuple[str, str]:
     """Xây dựng prompt phân loại câu trả lời sinh viên theo 5 nhóm nội bộ."""
     system_prompt = (
@@ -273,7 +279,30 @@ def build_classifier_prompt(
     )
 
     safe_domain = sanitize_domain_context_for_llm(domain_context).model_dump()
-    rag_items = _format_rag_context(retrieved_chunks, max_chunks=max_chunks, max_chars_per_chunk=500)
+
+    # Ưu tiên giữ lại các chunks đã được trích dẫn ở câu hỏi đang đánh giá, tránh rơi mất khi > max_chunks
+    cited_ids = {ev.chunk_id.lower() for ev in current_evidence_chunks}
+    if cited_ids and len(retrieved_chunks) > max_chunks:
+        cited = [c for c in retrieved_chunks if c.chunk_id.lower() in cited_ids]
+        others = [c for c in retrieved_chunks if c.chunk_id.lower() not in cited_ids]
+        prioritized_chunks = cited + sorted(others, key=lambda c: c.score, reverse=True)
+        selected_chunks = prioritized_chunks[:max_chunks]
+    else:
+        selected_chunks = list(retrieved_chunks)
+
+    rag_items = _format_rag_context(
+        selected_chunks,
+        max_chunks=max_chunks,
+        max_chars_per_chunk=max_chars_per_chunk,
+    )
+    sanitized_citations = [
+        {
+            "chunk_id": ev.chunk_id,
+            "page_number": ev.page_number,
+            "snippet": sanitize_pii_for_llm(ev.snippet),
+        }
+        for ev in current_evidence_chunks
+    ]
     sanitized_history = []
     for item in (recent_history_summary or []):
         sanitized_history.append(
@@ -283,13 +312,20 @@ def build_classifier_prompt(
             }
         )
 
-    payload = {
+    payload: Dict[str, object] = {
         "current_question": sanitize_pii_for_llm(current_question),
         "student_answer": sanitize_pii_for_llm(student_answer),
         "domain_context": safe_domain,
+        "question_citations": sanitized_citations,
         "evidence_chunks": rag_items,
         "recent_history": sanitized_history,
     }
+    if current_topic is not None:
+        payload["current_topic"] = sanitize_pii_for_llm(current_topic)
+    if current_agent_role is not None:
+        payload["current_agent_role"] = current_agent_role
+    if current_strategy is not None:
+        payload["current_strategy"] = current_strategy
     schema_hint = {
         "classification": "ADEQUATE | PARTIAL | VAGUE | EVASIVE | CONTRADICTORY",
         "rationale": "string (giải thích ngắn gọn bằng tiếng Việt)",
