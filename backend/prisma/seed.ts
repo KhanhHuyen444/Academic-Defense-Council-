@@ -1,18 +1,21 @@
 import { randomBytes } from 'node:crypto';
+import { UserRole } from '@prisma/client';
 import { prisma } from '../src/lib/prisma.js';
 
 const demoUsers = [
   {
     id: '00000000-0000-0000-0000-000000000001',
     email: 'student@demo.edu',
-    role: 'STUDENT',
+    role: UserRole.STUDENT,
     fullName: 'Sinh viên mẫu',
+    studentCode: 'SV001',
   },
   {
     id: '00000000-0000-0000-0000-000000000002',
     email: 'lecturer@demo.edu',
-    role: 'LECTURER',
+    role: UserRole.LECTURER,
     fullName: 'Giảng viên mẫu',
+    studentCode: null,
   },
 ] as const;
 
