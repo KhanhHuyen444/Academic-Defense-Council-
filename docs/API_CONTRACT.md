@@ -91,6 +91,9 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
 ```
 
 ### 4.3. Khởi tạo phiên phản biện (Huyền) — `POST /defense/start`
+
+> **Hợp đồng nội bộ Backend ↔ AI Service (Stateless AI Service).** Không áp dụng cho DTO Frontend ↔ Backend (§6, §7) và không làm thay đổi MOCK envelope v1 (§7.7).
+
 **Request:**
 ```json
 {
@@ -117,11 +120,35 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
     "input_tokens": 620,
     "output_tokens": 45,
     "latency_ms": 1120
+  },
+  "tech_logs": [
+    {
+      "call_id": "uuid",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 620,
+      "output_tokens": 45,
+      "latency_ms": 1120,
+      "phase": "QUESTION_GENERATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": "RESEARCH_AGENT",
+      "strategy": "OPENING"
+    }
+  ],
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState" }
   }
 }
 ```
 
 ### 4.4. Xử lý câu trả lời & sinh câu hỏi thích ứng (Huyền) — `POST /defense/respond`
+
+> **Hợp đồng nội bộ Backend ↔ AI Service (Stateless AI Service).** Backend gửi lại `state_snapshot` đã lưu từ lượt trước và lưu `state_snapshot` mới sau khi phản hồi thành công; `should_end_session` luôn là `false` trong giai đoạn demo (Manual End do Backend quản lý).
+> Mapping `answer_assessment` từ phân loại nội bộ: `ADEQUATE -> M1_ADEQUATE`, `PARTIAL -> M2_PARTIAL`, `VAGUE -> M3_VAGUE`, `EVASIVE -> M4_EVASIVE`, `CONTRADICTORY -> M5_CONTRADICTORY`.
+
 **Request:**
 ```json
 {
@@ -129,7 +156,12 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
   "thesis_id": "uuid",
   "turn_id": "uuid",
   "student_answer": "Nâng cao độ chính xác của dữ liệu tồn kho.",
-  "input_mode": "CHAT"
+  "input_mode": "CHAT",
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState từ lượt trước" }
+  }
 }
 ```
 **Response:**
@@ -150,6 +182,39 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
     "input_tokens": 980,
     "output_tokens": 72,
     "latency_ms": 1450
+  },
+  "tech_logs": [
+    {
+      "call_id": "uuid-classifier",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 710,
+      "output_tokens": 54,
+      "latency_ms": 820,
+      "phase": "ANSWER_CLASSIFICATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": null,
+      "strategy": null
+    },
+    {
+      "call_id": "uuid",
+      "model_name": "gemini-2.5-flash-lite",
+      "input_tokens": 980,
+      "output_tokens": 72,
+      "latency_ms": 1450,
+      "phase": "QUESTION_GENERATION",
+      "attempt": 1,
+      "status": "SUCCESS",
+      "error_code": null,
+      "agent_role": "RESEARCH_AGENT",
+      "strategy": "CLARIFY"
+    }
+  ],
+  "state_snapshot": {
+    "schema_version": 1,
+    "current_turn_id": "uuid",
+    "state": { "...": "Python SharedState đã cập nhật" }
   }
 }
 ```
