@@ -1,9 +1,10 @@
 import os
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-load_dotenv(dotenv_path="../.env")
+from app.adapters.llm_adapter import load_ai_service_env
+
+load_ai_service_env()
 
 app = FastAPI(title="Virtual Academic Defense Council - AI Service", version="0.1.0")
 
