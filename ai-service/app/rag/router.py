@@ -19,7 +19,6 @@ from app.adapters.llm_adapter import (
     LLMTimeoutError,
     LLMTransientError,
 )
-from app.agents.data_loader import InputValidationError
 from app.models.state import validate_non_nil_uuid
 from app.rag.pipeline import (
     EmbeddingValidationError,
@@ -235,6 +234,8 @@ def _map_rag_exception(exc: Exception) -> RAGAPIError:
             error_code="LLM_PROVIDER_MISCONFIGURED",
             message="Cấu hình nhà cung cấp AI chưa hợp lệ hoặc chưa sẵn sàng.",
         )
+    from app.agents.data_loader import InputValidationError
+
     if isinstance(exc, (LLMResponseValidationError, json.JSONDecodeError, ValidationError, InputValidationError)):
         return RAGAPIError(
             status_code=502,

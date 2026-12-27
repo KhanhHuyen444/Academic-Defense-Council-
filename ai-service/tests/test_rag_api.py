@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -626,6 +627,27 @@ class TestRAGAPI(unittest.TestCase):
                 self.assertEqual(r_path.json()["error"]["code"], "INVALID_FILE_PATH")
                 self.assertNotIn(str(root), json.dumps(r_path.json()))
                 self.assertNotIn("Traceback", json.dumps(r_path.json()))
+
+    def test_independent_module_imports_without_circular_import_regression(self):
+        modules = (
+            "app.rag.pipeline",
+            "app.rag.domain_extractor",
+            "app.rag.router",
+            "app.main",
+            "app.agents",
+        )
+        for mod in modules:
+            proc = subprocess.run(
+                [sys.executable, "-c", f"import {mod}"],
+                cwd=str(AI_SERVICE_ROOT),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Import độc lập '{mod}' thất bại:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}",
+            )
 
 
 if __name__ == "__main__":

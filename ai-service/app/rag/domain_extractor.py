@@ -8,11 +8,6 @@ import re
 from typing import List, Optional
 
 from app.adapters.llm_adapter import BaseLLMAdapter, LLMConfigurationError, get_llm_adapter
-from app.agents.data_loader import (
-    sanitize_domain_context_for_llm,
-    sanitize_pii_for_llm,
-    validate_domain_context_raw,
-)
 from app.models.state import DomainContext, validate_non_nil_uuid
 from app.rag.pdf_parser import PageContent
 
@@ -81,6 +76,8 @@ _PLACEHOLDER_API_KEYS = {
 
 def build_domain_context_prompt(pages: List[PageContent], thesis_id: str, max_chars: int = 12000) -> str:
     """Tạo user prompt để trích xuất DomainContext (đã loại bỏ PII khỏi excerpt)."""
+    from app.agents.data_loader import sanitize_pii_for_llm
+
     canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
     excerpt = sanitize_pii_for_llm(select_context_excerpt(pages, max_chars=max_chars))
     return (
@@ -127,6 +124,11 @@ def extract_domain_context(
 
     raw_json = _strip_json_fences(resp.text)
     data = json.loads(raw_json)
+
+    from app.agents.data_loader import (
+        sanitize_domain_context_for_llm,
+        validate_domain_context_raw,
+    )
 
     # Validate raw JSON đủ 7 trường, đúng kiểu dữ liệu và không tự ghi đè thesis_id
     validated = validate_domain_context_raw(data)
