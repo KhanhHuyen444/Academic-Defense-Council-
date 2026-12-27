@@ -17,6 +17,7 @@ from app.adapters.llm_adapter import (
     GeminiAdapter,
     LLMAuthenticationError,
     LLMConfigurationError,
+    LLMError,
     LLMResponse,
     LLMResponseValidationError,
     LLMTimeoutError,
@@ -37,7 +38,9 @@ from app.agents.prompts import (
     BASE_SYSTEM_PROMPT_V1,
     PROMPT_VERSION,
     ROLE_PROMPTS_V1,
+    PromptRAGChunk,
     build_question_prompt,
+    prepare_rag_chunks,
 )
 from app.models.state import (
     AnswerClassificationOutput,
@@ -343,7 +346,12 @@ class TestGeminiAdapterAndRetry(unittest.TestCase):
         )
         with self.assertRaises(LLMResponseValidationError):
             adapter.generate_structured("sys", "usr", LLMQuestionOutput)
-        self.assertEqual(tlog.records[-1].error_code, "SCHEMA_VALIDATION_ERROR")
+        self.assertEqual(len(tlog.records), 1)
+        self.assertEqual(tlog.records[0].status, "FAILED")
+        self.assertEqual(tlog.records[0].attempt, 1)
+        self.assertEqual(tlog.records[0].error_code, "SCHEMA_VALIDATION_ERROR")
+        self.assertEqual(tlog.records[0].input_tokens, 100)
+        self.assertEqual(tlog.records[0].output_tokens, 30)
 
         empty_client = _FakeClient([_FakeSDKResp("   ")])
         adapter2 = GeminiAdapter(
@@ -353,6 +361,74 @@ class TestGeminiAdapterAndRetry(unittest.TestCase):
         )
         with self.assertRaises(LLMResponseValidationError):
             adapter2.generate("sys", "usr")
+
+    def test_no_duplicate_token_latency_and_accurate_attempt_after_retry_on_schema_error(self):
+        slept: List[float] = []
+        fake_client = _FakeClient(
+            [
+                _FakeRateLimitError("429 too many requests", status_code=429, retry_after="0.1"),
+                _FakeSDKResp("{invalid json", prompt_tokens=111, cand_tokens=22),
+            ]
+        )
+        tlog = TechnicalLogger()
+        adapter = GeminiAdapter(
+            api_key="test-key",
+            model_name="gemini-2.5-flash-lite",
+            client_factory=lambda _k: fake_client,
+            sleep_fn=slept.append,
+            technical_logger=tlog,
+        )
+        with self.assertRaises(LLMResponseValidationError):
+            adapter.generate_structured("sys", "usr", LLMQuestionOutput)
+
+        # Chỉ có 2 bản ghi cho 2 API attempts, không ghi trùng SUCCESS + FAILED cho cùng attempt 2
+        self.assertEqual(len(tlog.records), 2)
+        self.assertEqual(len({r.call_id for r in tlog.records}), 2)
+        self.assertEqual([r.attempt for r in tlog.records], [1, 2])
+        self.assertEqual([r.status for r in tlog.records], ["FAILED", "FAILED"])
+        self.assertEqual(tlog.records[0].error_code, "LLM_RATE_LIMIT")
+        self.assertEqual(tlog.records[1].error_code, "SCHEMA_VALIDATION_ERROR")
+        self.assertEqual(tlog.records[1].input_tokens, 111)
+        self.assertEqual(tlog.records[1].output_tokens, 22)
+
+        # Kiểm tra BaseLLMAdapter.generate_structured cũng không ghi trùng token/latency khi mock override generate()
+        tlog_mock = TechnicalLogger()
+        mock_adapter = ScriptedMockAdapter(["{not json"], technical_logger=tlog_mock)
+        with self.assertRaises(LLMResponseValidationError):
+            mock_adapter.generate_structured("sys", "usr", LLMQuestionOutput)
+        self.assertEqual(len(tlog_mock.records), 1)
+        self.assertEqual(tlog_mock.records[0].status, "FAILED")
+        self.assertEqual(tlog_mock.records[0].error_code, "SCHEMA_VALIDATION_ERROR")
+        self.assertEqual(tlog_mock.records[0].input_tokens, 120)
+
+    def test_enforces_hard_limit_eight_api_attempts_including_retries(self):
+        from tests import smoke_live_gemini
+
+        self.assertEqual(smoke_live_gemini.MAX_API_ATTEMPTS, 8)
+        outcomes = [_FakeRateLimitError("429", status_code=429, retry_after="0.0")] * 12
+        fake_client = _FakeClient(outcomes)
+        tlog = TechnicalLogger()
+        adapter = GeminiAdapter(
+            api_key="test-key",
+            model_name="gemini-2.5-flash-lite",
+            max_retries=2,
+            max_total_attempts=8,
+            client_factory=lambda _k: fake_client,
+            sleep_fn=lambda _d: None,
+            technical_logger=tlog,
+        )
+        # Call 1: 3 attempts (1 + 2 retries) -> total 3
+        with self.assertRaises(LLMTransientError):
+            adapter.generate("sys", "usr")
+        # Call 2: 3 attempts -> total 6
+        with self.assertRaises(LLMTransientError):
+            adapter.generate("sys", "usr")
+        # Call 3: attempts 7 and 8, then attempt 9 bị chặn trước khi gọi SDK
+        with self.assertRaises(LLMError) as ctx:
+            adapter.generate("sys", "usr")
+        self.assertEqual(ctx.exception.error_code, "API_ATTEMPT_LIMIT_EXCEEDED")
+        self.assertEqual(fake_client.models.calls, 8)
+        self.assertEqual(len(tlog.records), 8)
 
 
 class TestCitationValidation(unittest.TestCase):
@@ -432,6 +508,85 @@ class TestCitationValidation(unittest.TestCase):
         )
         with self.assertRaises(CitationValidationError):
             validate_question_and_citations(fake_ev, [])
+
+    def test_validates_against_sent_chunks_after_selection_truncation_and_sanitization(self):
+        # 1) Chunk tồn tại trong retrieved_chunks (rank #5) nhưng KHÔNG nằm trong top-4 sent_chunks
+        sent = prepare_rag_chunks(self.chunks, max_chunks=4, max_chars_per_chunk=700)
+        unselected_chunk = self.chunks[4]
+        from_unselected = LLMQuestionOutput(
+            raw_ai_question="Mục tiêu giảm sai lệch tồn kho giải quyết bài toán nào?",
+            evidence_chunks=[
+                {
+                    "chunk_id": unselected_chunk.chunk_id,
+                    "page_number": unselected_chunk.page_number,
+                    "snippet": "chênh lệch giữa số liệu trên phần mềm và số lượng thực tế tại kho",
+                }
+            ],
+        )
+        with self.assertRaises(CitationValidationError):
+            validate_question_and_citations(from_unselected, self.chunks, sent_chunks=sent)
+
+        # 2) Snippet nằm ngoài phần nội dung đã bị cắt gọn (truncation) trước khi gửi vào LLM
+        long_chunk = RetrievedChunk(
+            chunk_id="77777777-7777-4777-8777-777777777777",
+            page_number=6,
+            score=0.95,
+            content=("Đoạn mở đầu về phương pháp dự báo nhu cầu bán lẻ. " * 4)
+            + "PHẦN_BỊ_CẮT_NGOÀI_NGỮ_CẢNH_KHÔNG_ĐƯỢC_GỬI",
+        )
+        sent_truncated = prepare_rag_chunks([long_chunk], max_chunks=4, max_chars_per_chunk=80)
+        self.assertTrue(sent_truncated[0].was_truncated)
+        outside_truncation = LLMQuestionOutput(
+            raw_ai_question="Phần bị cắt nói gì?",
+            evidence_chunks=[
+                {
+                    "chunk_id": long_chunk.chunk_id,
+                    "page_number": 6,
+                    "snippet": "PHẦN_BỊ_CẮT_NGOÀI_NGỮ_CẢNH_KHÔNG_ĐƯỢC_GỬI",
+                }
+            ],
+        )
+        with self.assertRaises(CitationValidationError):
+            validate_question_and_citations(outside_truncation, [long_chunk], sent_chunks=sent_truncated)
+
+        # 3) PII gốc đã bị che trước khi gửi vào LLM không được chấp nhận làm snippet
+        page1_chunk = self.chunks[3]  # top 4, có "Sinh viên thực hiện: Nguyễn Thái Bình"
+        leaked_pii = LLMQuestionOutput(
+            raw_ai_question="Thông tin thực hiện?",
+            evidence_chunks=[
+                {
+                    "chunk_id": page1_chunk.chunk_id,
+                    "page_number": page1_chunk.page_number,
+                    "snippet": "Sinh viên thực hiện: Nguyễn Thái Bình",
+                }
+            ],
+        )
+        with self.assertRaises(CitationValidationError):
+            validate_question_and_citations(leaked_pii, self.chunks, sent_chunks=sent)
+
+        # 4) Vẫn bảo đảm provenance với nguồn gốc: sent_chunk bị sửa nội dung sai nguồn phải bị từ chối
+        tampered_sent = [
+            PromptRAGChunk(
+                chunk_id=self.chunks[0].chunk_id,
+                page_number=self.chunks[0].page_number,
+                score=self.chunks[0].score,
+                prompt_content="Nội dung bịa đặt không có trong nguồn gốc",
+                effective_content="Nội dung bịa đặt không có trong nguồn gốc",
+                was_truncated=False,
+            )
+        ]
+        tampered_citation = LLMQuestionOutput(
+            raw_ai_question="Câu hỏi?",
+            evidence_chunks=[
+                {
+                    "chunk_id": self.chunks[0].chunk_id,
+                    "page_number": self.chunks[0].page_number,
+                    "snippet": "Nội dung bịa đặt không có trong nguồn gốc",
+                }
+            ],
+        )
+        with self.assertRaises(CitationValidationError):
+            validate_question_and_citations(tampered_citation, self.chunks, sent_chunks=tampered_sent)
 
 
 class TestPromptBuilderClassifierAndOrchestrator(unittest.TestCase):
@@ -572,7 +727,7 @@ class TestPromptBuilderClassifierAndOrchestrator(unittest.TestCase):
         self.assertEqual(d_back_to_research.agent_role, "RESEARCH_AGENT")
         self.assertEqual(d_back_to_research.next_topic, "research_contribution")
 
-        # Đạt giới hạn 3 follow-up liên tiếp trên cùng chủ đề -> bắt buộc MOVE_ON
+        # Đạt giới hạn 3 follow-up liên tiếp trên cùng chủ đề -> bắt buộc MOVE_ON, nhưng nếu chưa ADEQUATE thì chưa resolved
         s_cap = s1.model_copy(deep=True)
         s_cap.followups_on_current_topic = 3
         c_vague = AnswerClassificationOutput(classification="VAGUE", rationale="Vẫn chung chung")
@@ -580,33 +735,117 @@ class TestPromptBuilderClassifierAndOrchestrator(unittest.TestCase):
         self.assertEqual(d_cap.strategy, "MOVE_ON")
         self.assertEqual(d_cap.agent_role, "METHOD_AGENT")
         self.assertEqual(d_cap.next_followups_on_topic, 0)
+        self.assertFalse(d_cap.topic_resolved)
+        self.assertFalse(d_cap.topic_completed)
+
+        d_cap_ok = select_strategy_and_agent(s_cap, adequate_clean)
+        self.assertEqual(d_cap_ok.strategy, "MOVE_ON")
+        self.assertTrue(d_cap_ok.topic_resolved)
+        self.assertTrue(d_cap_ok.topic_completed)
+
+    def test_orchestrator_preserves_unresolved_issues_and_distinguishes_asked_vs_resolved_after_budget_exhaustion(self):
+        c_p2 = self.chunks[2]  # top 4
+        c_p5 = self.chunks[0]  # top 4
+        q_p2 = {
+            "raw_ai_question": "Em hãy làm rõ cơ chế hạn chế sai lệch tồn kho của hệ thống?",
+            "evidence_chunks": [
+                {
+                    "chunk_id": c_p2.chunk_id,
+                    "page_number": c_p2.page_number,
+                    "snippet": "giảm sai lệch dữ liệu tồn kho giữa hệ thống và thực tế",
+                }
+            ],
+        }
+        q_p5 = {
+            "raw_ai_question": "Vì sao em lựa chọn Design Science Research kết hợp thực nghiệm đối chứng?",
+            "evidence_chunks": [
+                {
+                    "chunk_id": c_p5.chunk_id,
+                    "page_number": c_p5.page_number,
+                    "snippet": "Design Science Research kết hợp thực nghiệm đối chứng trên dữ liệu bán hàng lịch sử",
+                }
+            ],
+        }
+        adapter = ScriptedMockAdapter(
+            [
+                q_p2,  # Turn 1: OPENING research_problem
+                {"classification": "PARTIAL", "rationale": "Thiếu cơ chế đối soát", "missing_aspects": ["cơ chế đối soát"]},
+                q_p2,  # Turn 2: CLARIFY (followup 1)
+                {"classification": "VAGUE", "rationale": "Thiếu tần suất kiểm kê", "missing_aspects": ["tần suất kiểm kê"]},
+                q_p2,  # Turn 3: CLARIFY (followup 2)
+                {"classification": "PARTIAL", "rationale": "Thiếu nhật ký bất biến", "missing_aspects": ["nhật ký bất biến"]},
+                q_p2,  # Turn 4: CLARIFY (followup 3 = budget limit)
+                # Student STILL answers PARTIAL when budget exhausted -> MOVE_ON to METHOD_AGENT without losing issues
+                {"classification": "PARTIAL", "rationale": "Vẫn thiếu bằng chứng đối chiếu", "missing_aspects": ["bằng chứng đối chiếu"]},
+                q_p5,  # Turn 5: MOVE_ON -> methodology
+                # Turn 5 answer on methodology is ADEQUATE -> methodology resolved, MUST NOT wipe research_problem's issues
+                {"classification": "ADEQUATE", "rationale": "Giải thích đạt", "missing_aspects": []},
+                q_p5,  # Turn 6: MOVE_ON -> critical_evaluation
+            ]
+        )
+        orch = DefenseOrchestrator(adapter)
+        s = orch.start_session(self.state, self.chunks).next_state
+        self.assertEqual(s.asked_topics, ["research_problem"])
+        self.assertEqual(s.resolved_topics, [])
+
+        s = orch.respond_turn(s, "Hệ thống dùng phần mềm.", self.chunks).next_state
+        s = orch.respond_turn(s, "Nhân viên kiểm kê khi cần.", self.chunks).next_state
+        s = orch.respond_turn(s, "Lưu vào PostgreSQL.", self.chunks).next_state
+        self.assertEqual(s.followups_on_current_topic, 3)
+
+        r_budget_move = orch.respond_turn(s, "Em chưa đối chiếu cụ thể.", self.chunks)
+        s_after_budget = r_budget_move.next_state
+        self.assertEqual(r_budget_move.turn.strategy, "MOVE_ON")
+        self.assertEqual(r_budget_move.turn.agent_role, "METHOD_AGENT")
+        self.assertEqual(s_after_budget.current_topic, "methodology")
+        self.assertIn("research_problem", s_after_budget.asked_topics)
+        self.assertIn("methodology", s_after_budget.asked_topics)
+        self.assertIn("research_problem", s_after_budget.covered_topics)
+        self.assertNotIn("research_problem", s_after_budget.resolved_topics)
+
+        joined_issues = " | ".join(s_after_budget.unresolved_issues)
+        for aspect in ("cơ chế đối soát", "tần suất kiểm kê", "nhật ký bất biến", "bằng chứng đối chiếu"):
+            self.assertIn(aspect, joined_issues)
+
+        r_method_done = orch.respond_turn(
+            s_after_budget,
+            "Nhóm kết hợp Design Science Research để vừa xây dựng hiện vật vừa đo lường đối chứng.",
+            self.chunks,
+        )
+        s_final = r_method_done.next_state
+        self.assertEqual(s_final.resolved_topics, ["methodology"])
+        self.assertNotIn("research_problem", s_final.resolved_topics)
+        self.assertIn("critical_evaluation", s_final.asked_topics)
+        # Vấn đề tồn đọng của research_problem vẫn được bảo toàn khi methodology hoàn thành đạt
+        for aspect in ("cơ chế đối soát", "bằng chứng đối chiếu"):
+            self.assertIn(aspect, " | ".join(s_final.unresolved_issues))
 
     def test_orchestrator_multi_turn_beyond_three_questions_and_atomic_failure(self):
-        c0 = self.chunks[4]  # page 3
+        c0 = self.chunks[2]  # page 2 (nằm trong top 4 chunks gửi vào LLM)
         c1 = self.chunks[0]  # page 5
         c2 = self.chunks[1]  # page 8
         adapter = ScriptedMockAdapter(
             [
                 # Turn 1: RESEARCH_AGENT OPENING
                 {
-                    "raw_ai_question": "Đề tài giải quyết khoảng trống nào trong kiểm kê tồn kho?",
+                    "raw_ai_question": "Đề tài giải quyết khoảng trống nào trong quản lý tồn kho?",
                     "evidence_chunks": [
                         {
                             "chunk_id": c0.chunk_id,
                             "page_number": c0.page_number,
-                            "snippet": "chênh lệch giữa số liệu trên phần mềm và số lượng thực tế tại kho",
+                            "snippet": "giảm sai lệch dữ liệu tồn kho giữa hệ thống và thực tế",
                         }
                     ],
                 },
                 # Turn 2 classifier -> PARTIAL => CLARIFY
-                {"classification": "PARTIAL", "rationale": "Chưa nêu cơ chế đối soát", "missing_aspects": ["mã vạch"]},
+                {"classification": "PARTIAL", "rationale": "Chưa nêu mô-đun dự báo", "missing_aspects": ["XGBoost"]},
                 {
-                    "raw_ai_question": "Cơ chế đối soát mã vạch xử lý sai lệch tồn kho cụ thể như thế nào?",
+                    "raw_ai_question": "Mô-đun dự báo nhu cầu XGBoost được huấn luyện trên dữ liệu nào?",
                     "evidence_chunks": [
                         {
                             "chunk_id": c0.chunk_id,
                             "page_number": c0.page_number,
-                            "snippet": "Giảm sai lệch dữ liệu tồn kho thông qua cơ chế đối soát mã vạch",
+                            "snippet": "Mô-đun dự báo được huấn luyện trên dữ liệu bán hàng 24 tháng của chuỗi cửa hàng mẫu.",
                         }
                     ],
                 },

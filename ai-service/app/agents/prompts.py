@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from typing import Dict, List, Sequence, Tuple
 
 from app.agents.data_loader import sanitize_domain_context_for_llm, sanitize_pii_for_llm
@@ -95,26 +96,66 @@ Nguyên tắc đánh giá:
 6. Trả về đúng JSON theo schema yêu cầu."""
 
 
-def _format_rag_context(
+DEFAULT_MAX_RAG_CHUNKS = 4
+DEFAULT_MAX_CHARS_PER_CHUNK = 700
+DEFAULT_CLASSIFIER_MAX_CHARS_PER_CHUNK = 500
+
+
+@dataclass(frozen=True)
+class PromptRAGChunk:
+    chunk_id: str
+    page_number: int
+    score: float
+    prompt_content: str
+    effective_content: str
+    was_truncated: bool
+
+
+def prepare_rag_chunks(
     chunks: Sequence[RetrievedChunk],
-    max_chunks: int = 4,
-    max_chars_per_chunk: int = 700,
-) -> List[Dict[str, object]]:
+    max_chunks: int = DEFAULT_MAX_RAG_CHUNKS,
+    max_chars_per_chunk: int = DEFAULT_MAX_CHARS_PER_CHUNK,
+) -> List[PromptRAGChunk]:
+    """Chọn top chunks, ẩn PII và cắt gọn đúng chuẩn nội dung đưa vào prompt."""
     selected = sorted(chunks, key=lambda c: c.score, reverse=True)[:max_chunks]
-    items: List[Dict[str, object]] = []
+    prepared: List[PromptRAGChunk] = []
     for chunk in selected:
         cleaned = sanitize_pii_for_llm(chunk.content).strip()
-        if len(cleaned) > max_chars_per_chunk:
-            cleaned = cleaned[:max_chars_per_chunk].rstrip() + "..."
-        items.append(
-            {
-                "chunk_id": chunk.chunk_id,
-                "page_number": chunk.page_number,
-                "score": round(chunk.score, 4),
-                "content": cleaned,
-            }
+        was_truncated = len(cleaned) > max_chars_per_chunk
+        effective = cleaned[:max_chars_per_chunk].rstrip() if was_truncated else cleaned
+        prompt_text = f"{effective}..." if was_truncated else effective
+        prepared.append(
+            PromptRAGChunk(
+                chunk_id=chunk.chunk_id,
+                page_number=chunk.page_number,
+                score=round(chunk.score, 4),
+                prompt_content=prompt_text,
+                effective_content=effective,
+                was_truncated=was_truncated,
+            )
         )
-    return items
+    return prepared
+
+
+def _format_rag_context(
+    chunks: Sequence[RetrievedChunk],
+    max_chunks: int = DEFAULT_MAX_RAG_CHUNKS,
+    max_chars_per_chunk: int = DEFAULT_MAX_CHARS_PER_CHUNK,
+) -> List[Dict[str, object]]:
+    prepared = prepare_rag_chunks(
+        chunks,
+        max_chunks=max_chunks,
+        max_chars_per_chunk=max_chars_per_chunk,
+    )
+    return [
+        {
+            "chunk_id": item.chunk_id,
+            "page_number": item.page_number,
+            "score": item.score,
+            "content": item.prompt_content,
+        }
+        for item in prepared
+    ]
 
 
 def _format_session_context(state: SharedState, max_history_turns: int = 4) -> Dict[str, object]:
@@ -138,6 +179,8 @@ def _format_session_context(state: SharedState, max_history_turns: int = 4) -> D
         "followups_on_current_topic": state.followups_on_current_topic,
         "max_followups_per_topic": state.max_followups_per_topic,
         "covered_topics": state.covered_topics,
+        "asked_topics": state.asked_topics,
+        "resolved_topics": state.resolved_topics,
         "unresolved_issues": state.unresolved_issues,
         "previous_question": sanitize_pii_for_llm(last_turn.raw_ai_question)
         if last_turn

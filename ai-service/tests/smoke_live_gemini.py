@@ -19,15 +19,18 @@ from app.agents.citation_validator import validate_question_and_citations
 from app.agents.classifier import AnswerClassifier
 from app.agents.data_loader import load_and_validate_mock_inputs
 from app.agents.orchestrator import DefenseOrchestrator, select_strategy_and_agent
-from app.agents.prompts import build_question_prompt
+from app.agents.prompts import build_question_prompt, prepare_rag_chunks
 from app.models.state import LLMQuestionOutput, SharedState
+
+MAX_API_ATTEMPTS = 8
 
 
 def run_smoke() -> None:
     domain, retrieval = load_and_validate_mock_inputs()
     chunks = retrieval.chunks
+    sent_chunks = prepare_rag_chunks(chunks)
     tlog = TechnicalLogger()
-    adapter = get_llm_adapter(technical_logger=tlog)
+    adapter = get_llm_adapter(technical_logger=tlog, max_total_attempts=MAX_API_ATTEMPTS)
 
     print(f"=== LIVE GEMINI SMOKE TEST (model={adapter.model_name}) ===")
 
@@ -69,7 +72,7 @@ def run_smoke() -> None:
         agent_role="METHOD_AGENT",
         strategy="OPENING",
     )
-    val_m = validate_question_and_citations(raw_m, chunks)
+    val_m = validate_question_and_citations(raw_m, chunks, sent_chunks=sent_chunks)
     print("\n--- [2] METHOD_AGENT ---")
     print(json.dumps(val_m.output.model_dump(), ensure_ascii=False, indent=2))
 
@@ -97,7 +100,7 @@ def run_smoke() -> None:
         agent_role="CRITICAL_REVIEWER",
         strategy="PROBE",
     )
-    val_c = validate_question_and_citations(raw_c, chunks)
+    val_c = validate_question_and_citations(raw_c, chunks, sent_chunks=sent_chunks)
     print("\n--- [3] CRITICAL_REVIEWER ---")
     print(json.dumps(val_c.output.model_dump(), ensure_ascii=False, indent=2))
 
@@ -130,7 +133,10 @@ def run_smoke() -> None:
     )
 
     print("\n--- TECHNICAL_LOGS ---")
-    print(f"TOTAL_ATTEMPTS: {len(tlog.records)}")
+    print(f"TOTAL_ATTEMPTS: {len(tlog.records)} (HARD_LIMIT={MAX_API_ATTEMPTS})")
+    assert len(tlog.records) <= MAX_API_ATTEMPTS, (
+        f"Vượt quá giới hạn cứng {MAX_API_ATTEMPTS} API attempts: {len(tlog.records)}"
+    )
     for rec in tlog.records:
         print(json.dumps(rec.model_dump(), ensure_ascii=False))
 

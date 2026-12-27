@@ -75,6 +75,7 @@ class LLMResponse(BaseModel):
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
     latency_ms: int
+    attempt: int = 1
 
 
 class TechnicalLogger:
@@ -99,6 +100,31 @@ class TechnicalLogger:
             entry.error_code,
         )
         return entry
+
+    def has_call(self, call_id: str) -> bool:
+        return any(item.call_id == call_id for item in self._records)
+
+    def mark_failed(
+        self,
+        call_id: str,
+        *,
+        error_code: str,
+        attempt: Optional[int] = None,
+    ) -> Optional[TechnicalLogRecord]:
+        """Cập nhật bản ghi sẵn có của cùng một attempt sang FAILED để không ghi trùng token/latency."""
+        for idx in range(len(self._records) - 1, -1, -1):
+            existing = self._records[idx]
+            if existing.call_id == call_id:
+                updated = existing.model_copy(
+                    update={
+                        "status": "FAILED",
+                        "error_code": error_code,
+                        "attempt": attempt if attempt is not None else existing.attempt,
+                    }
+                )
+                self._records[idx] = updated
+                return updated
+        return None
 
     @property
     def records(self) -> List[TechnicalLogRecord]:
@@ -244,41 +270,53 @@ class BaseLLMAdapter(ABC):
         )
         raw_text = (response.text or "").strip()
         if not raw_text:
-            self.technical_logger.record(
-                TechnicalLogRecord(
-                    call_id=response.call_id,
-                    model_name=response.model_name,
-                    input_tokens=response.input_tokens,
-                    output_tokens=response.output_tokens,
-                    latency_ms=response.latency_ms,
-                    phase=phase,
-                    attempt=1,
-                    status="FAILED",
-                    error_code="EMPTY_RESPONSE",
-                    agent_role=agent_role,
-                    strategy=strategy,
-                )
+            updated = self.technical_logger.mark_failed(
+                response.call_id,
+                error_code="EMPTY_RESPONSE",
+                attempt=response.attempt,
             )
+            if updated is None:
+                self.technical_logger.record(
+                    TechnicalLogRecord(
+                        call_id=response.call_id,
+                        model_name=response.model_name,
+                        input_tokens=response.input_tokens,
+                        output_tokens=response.output_tokens,
+                        latency_ms=response.latency_ms,
+                        phase=phase,
+                        attempt=response.attempt,
+                        status="FAILED",
+                        error_code="EMPTY_RESPONSE",
+                        agent_role=agent_role,
+                        strategy=strategy,
+                    )
+                )
             raise LLMResponseValidationError("LLM trả về nội dung rỗng")
 
         try:
             parsed = schema.model_validate_json(raw_text)
         except ValidationError as exc:
-            self.technical_logger.record(
-                TechnicalLogRecord(
-                    call_id=response.call_id,
-                    model_name=response.model_name,
-                    input_tokens=response.input_tokens,
-                    output_tokens=response.output_tokens,
-                    latency_ms=response.latency_ms,
-                    phase=phase,
-                    attempt=1,
-                    status="FAILED",
-                    error_code="SCHEMA_VALIDATION_ERROR",
-                    agent_role=agent_role,
-                    strategy=strategy,
-                )
+            updated = self.technical_logger.mark_failed(
+                response.call_id,
+                error_code="SCHEMA_VALIDATION_ERROR",
+                attempt=response.attempt,
             )
+            if updated is None:
+                self.technical_logger.record(
+                    TechnicalLogRecord(
+                        call_id=response.call_id,
+                        model_name=response.model_name,
+                        input_tokens=response.input_tokens,
+                        output_tokens=response.output_tokens,
+                        latency_ms=response.latency_ms,
+                        phase=phase,
+                        attempt=response.attempt,
+                        status="FAILED",
+                        error_code="SCHEMA_VALIDATION_ERROR",
+                        agent_role=agent_role,
+                        strategy=strategy,
+                    )
+                )
             raise LLMResponseValidationError(f"JSON từ LLM không đúng schema: {exc}") from exc
 
         return parsed, response
@@ -294,6 +332,7 @@ class GeminiAdapter(BaseLLMAdapter):
         *,
         timeout_seconds: float = 20.0,
         max_retries: int = 2,
+        max_total_attempts: Optional[int] = None,
         base_backoff_seconds: float = 1.0,
         jitter_seconds: float = 0.4,
         max_backoff_seconds: float = 12.0,
@@ -318,6 +357,8 @@ class GeminiAdapter(BaseLLMAdapter):
 
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
+        self.max_total_attempts = max_total_attempts
+        self._total_attempts_used = 0
         self.base_backoff_seconds = base_backoff_seconds
         self.jitter_seconds = jitter_seconds
         self.max_backoff_seconds = max_backoff_seconds
@@ -345,7 +386,7 @@ class GeminiAdapter(BaseLLMAdapter):
         jitter = self._rng.uniform(0.0, self.jitter_seconds) if self.jitter_seconds > 0 else 0.0
         return exp_delay + jitter
 
-    def generate(
+    def _execute_with_retry(
         self,
         system_prompt: str,
         user_prompt: str,
@@ -355,6 +396,7 @@ class GeminiAdapter(BaseLLMAdapter):
         phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
+        log_on_success: bool = True,
     ) -> LLMResponse:
         from google.genai import types
 
@@ -373,6 +415,15 @@ class GeminiAdapter(BaseLLMAdapter):
         last_err: Optional[LLMError] = None
 
         for attempt_idx in range(total_attempts):
+            if (
+                self.max_total_attempts is not None
+                and self._total_attempts_used >= self.max_total_attempts
+            ):
+                raise LLMError(
+                    f"Đã đạt giới hạn cứng {self.max_total_attempts} lượt gọi API (kể cả retry)",
+                    error_code="API_ATTEMPT_LIMIT_EXCEEDED",
+                )
+            self._total_attempts_used += 1
             call_id = str(uuid.uuid4())
             start = time.perf_counter()
             try:
@@ -383,14 +434,16 @@ class GeminiAdapter(BaseLLMAdapter):
                 )
                 latency_ms = int((time.perf_counter() - start) * 1000)
                 text = getattr(resp, "text", None)
+                usage = getattr(resp, "usage_metadata", None)
+                input_tokens = getattr(usage, "prompt_token_count", None)
+                output_tokens = getattr(usage, "candidates_token_count", None)
                 if not isinstance(text, str) or not text.strip():
-                    usage = getattr(resp, "usage_metadata", None)
                     self.technical_logger.record(
                         TechnicalLogRecord(
                             call_id=call_id,
                             model_name=self.model_name,
-                            input_tokens=getattr(usage, "prompt_token_count", None),
-                            output_tokens=getattr(usage, "candidates_token_count", None),
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
                             latency_ms=latency_ms,
                             phase=phase,
                             attempt=attempt_idx + 1,
@@ -402,24 +455,21 @@ class GeminiAdapter(BaseLLMAdapter):
                     )
                     raise LLMResponseValidationError("LLM trả về response rỗng")
 
-                usage = getattr(resp, "usage_metadata", None)
-                input_tokens = getattr(usage, "prompt_token_count", None)
-                output_tokens = getattr(usage, "candidates_token_count", None)
-
-                self.technical_logger.record(
-                    TechnicalLogRecord(
-                        call_id=call_id,
-                        model_name=self.model_name,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        latency_ms=latency_ms,
-                        phase=phase,
-                        attempt=attempt_idx + 1,
-                        status="SUCCESS",
-                        agent_role=agent_role,
-                        strategy=strategy,
+                if log_on_success:
+                    self.technical_logger.record(
+                        TechnicalLogRecord(
+                            call_id=call_id,
+                            model_name=self.model_name,
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            latency_ms=latency_ms,
+                            phase=phase,
+                            attempt=attempt_idx + 1,
+                            status="SUCCESS",
+                            agent_role=agent_role,
+                            strategy=strategy,
+                        )
                     )
-                )
                 return LLMResponse(
                     call_id=call_id,
                     text=text,
@@ -427,6 +477,7 @@ class GeminiAdapter(BaseLLMAdapter):
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     latency_ms=latency_ms,
+                    attempt=attempt_idx + 1,
                 )
             except Exception as exc:
                 latency_ms = int((time.perf_counter() - start) * 1000)
@@ -463,12 +514,98 @@ class GeminiAdapter(BaseLLMAdapter):
         assert last_err is not None
         raise last_err
 
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        json_mode: bool = False,
+        response_schema: Optional[Type[BaseModel]] = None,
+        *,
+        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        agent_role: Optional[AgentRole] = None,
+        strategy: Optional[StrategyType] = None,
+    ) -> LLMResponse:
+        return self._execute_with_retry(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            json_mode=json_mode,
+            response_schema=response_schema,
+            phase=phase,
+            agent_role=agent_role,
+            strategy=strategy,
+            log_on_success=True,
+        )
 
-def get_llm_adapter(technical_logger: Optional[TechnicalLogger] = None) -> BaseLLMAdapter:
+    def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: Type[TModel],
+        *,
+        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        agent_role: Optional[AgentRole] = None,
+        strategy: Optional[StrategyType] = None,
+    ) -> tuple[TModel, LLMResponse]:
+        response = self._execute_with_retry(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            json_mode=True,
+            response_schema=schema,
+            phase=phase,
+            agent_role=agent_role,
+            strategy=strategy,
+            log_on_success=False,
+        )
+        raw_text = (response.text or "").strip()
+        try:
+            parsed = schema.model_validate_json(raw_text)
+        except ValidationError as exc:
+            self.technical_logger.record(
+                TechnicalLogRecord(
+                    call_id=response.call_id,
+                    model_name=response.model_name,
+                    input_tokens=response.input_tokens,
+                    output_tokens=response.output_tokens,
+                    latency_ms=response.latency_ms,
+                    phase=phase,
+                    attempt=response.attempt,
+                    status="FAILED",
+                    error_code="SCHEMA_VALIDATION_ERROR",
+                    agent_role=agent_role,
+                    strategy=strategy,
+                )
+            )
+            raise LLMResponseValidationError(f"JSON từ LLM không đúng schema: {exc}") from exc
+
+        self.technical_logger.record(
+            TechnicalLogRecord(
+                call_id=response.call_id,
+                model_name=response.model_name,
+                input_tokens=response.input_tokens,
+                output_tokens=response.output_tokens,
+                latency_ms=response.latency_ms,
+                phase=phase,
+                attempt=response.attempt,
+                status="SUCCESS",
+                agent_role=agent_role,
+                strategy=strategy,
+            )
+        )
+        return parsed, response
+
+
+def get_llm_adapter(
+    technical_logger: Optional[TechnicalLogger] = None,
+    *,
+    max_total_attempts: Optional[int] = None,
+) -> BaseLLMAdapter:
     load_ai_service_env()
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     if provider == "gemini":
-        return GeminiAdapter(technical_logger=technical_logger)
+        return GeminiAdapter(
+            technical_logger=technical_logger,
+            max_total_attempts=max_total_attempts,
+        )
     if not provider:
         raise LLMConfigurationError("Thiếu LLM_PROVIDER trong cấu hình môi trường")
     raise LLMConfigurationError(f"Unsupported LLM_PROVIDER: {provider}")

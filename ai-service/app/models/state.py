@@ -154,6 +154,8 @@ class SharedState(BaseModel):
     followups_on_current_topic: int = 0
     max_followups_per_topic: int = 3
     covered_topics: List[str] = Field(default_factory=list)
+    asked_topics: List[str] = Field(default_factory=list)
+    resolved_topics: List[str] = Field(default_factory=list)
     unresolved_issues: List[str] = Field(default_factory=list)
     history: List[TurnRecord] = Field(default_factory=list)
     domain_context: Optional[DomainContext] = None
