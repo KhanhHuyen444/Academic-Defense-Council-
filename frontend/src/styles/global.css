@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --adc-bg: #F5F1EB;
+  --adc-fg: #252525;
+  --adc-primary: #A51C30;
+  --adc-primary-hover: #701B29;
+  --adc-primary-fg: #FCFBF8;
+  --adc-btn-primary: #A51C30;
+  --adc-btn-primary-hover: #701B29;
+  --adc-burgundy: #701B29;
+  --adc-card: #FCFBF8;
+  --adc-muted: #EAE3D7;
+  --adc-muted-fg: #4E473F;
+  --adc-border: #DDD4C6;
+  --adc-border-strong: #C8BCB0;
+  --adc-mesh-rose: rgba(232, 182, 192, 0.34);
+  --adc-mesh-crimson: rgba(165, 28, 48, 0.14);
+  --adc-mesh-burgundy: rgba(112, 27, 41, 0.11);
+  --adc-mesh-ivory: rgba(255, 252, 246, 0.78);
+  --adc-mesh-fade: #F5F1EB;
+  --adc-mesh-fade-clear: rgba(245, 241, 235, 0);
+}
+
+.dark {
+  --adc-bg: #151112;
+  --adc-fg: #F5EFE7;
+  --adc-primary: #E25D6F;
+  --adc-primary-hover: #EE7A8A;
+  --adc-primary-fg: #FCFBF8;
+  --adc-btn-primary: #A51C30;
+  --adc-btn-primary-hover: #BD263C;
+  --adc-burgundy: #E3B6BD;
+  --adc-card: #1E181A;
+  --adc-muted: #282022;
+  --adc-muted-fg: #C2B7AC;
+  --adc-border: #362C2E;
+  --adc-border-strong: #4B3E41;
+  --adc-mesh-rose: rgba(190, 82, 102, 0.16);
+  --adc-mesh-crimson: rgba(165, 28, 48, 0.24);
+  --adc-mesh-burgundy: rgba(112, 27, 41, 0.28);
+  --adc-mesh-ivory: rgba(74, 42, 49, 0.26);
+  --adc-mesh-fade: #151112;
+  --adc-mesh-fade-clear: rgba(21, 17, 18, 0);
+}
+
+@theme inline {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --color-background: var(--adc-bg);
+  --color-foreground: var(--adc-fg);
+  --color-primary: var(--adc-primary);
+  --color-primary-hover: var(--adc-primary-hover);
+  --color-primary-foreground: var(--adc-primary-fg);
+  --color-btn-primary: var(--adc-btn-primary);
+  --color-btn-primary-hover: var(--adc-btn-primary-hover);
+  --color-burgundy: var(--adc-burgundy);
+  --color-card: var(--adc-card);
+  --color-card-foreground: var(--adc-fg);
+  --color-muted: var(--adc-muted);
+  --color-muted-foreground: var(--adc-muted-fg);
+  --color-border: var(--adc-border);
+  --color-border-strong: var(--adc-border-strong);
+  --color-ring: var(--adc-primary);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--adc-bg);
+    color: var(--adc-fg);
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased transition-colors duration-250;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :focus-visible {
+    @apply rounded-sm outline-2 outline-offset-3 outline-ring;
+  }
+
+  button:enabled {
+    cursor: pointer;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+
+  ::selection {
+    background-color: #A51C30;
+    color: #FCFBF8;
+  }
+}
+
+/* Editorial link underline micro-interaction */
+.editorial-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.editorial-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1px;
+  background-color: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.editorial-link:hover::after,
+.editorial-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+/* Progress bar custom editorial track */
+progress.editorial-progress {
+  appearance: none;
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--adc-muted);
+}
+
+progress.editorial-progress::-webkit-progress-bar {
+  background-color: var(--adc-muted);
+}
+
+progress.editorial-progress::-webkit-progress-value {
+  background-color: #A51C30;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+progress.editorial-progress::-moz-progress-bar {
+  background-color: #A51C30;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  body,
+  .editorial-link::after,
+  progress.editorial-progress::-webkit-progress-value {
+    transition: none;
+  }
+
+  .ambient-mesh-blob {
+    animation: none !important;
+  }
+}
+
+/* Ambient Mesh Gradient keyframes: GPU transform-only organic drift (17–24s) */
+.ambient-mesh-blob {
+  filter: blur(84px);
+  will-change: transform;
+}
+
+.ambient-mesh-rose {
+  animation: mesh-drift-rose 18s ease-in-out infinite;
+}
+
+.ambient-mesh-crimson {
+  animation: mesh-drift-crimson 21s ease-in-out infinite;
+}
+
+.ambient-mesh-burgundy {
+  animation: mesh-drift-burgundy 24s ease-in-out infinite;
+}
+
+.ambient-mesh-ivory {
+  animation: mesh-drift-ivory 17s ease-in-out infinite;
+}
+
+.ambient-mesh-paused .ambient-mesh-blob {
+  animation-play-state: paused;
+}
+
+@keyframes mesh-drift-rose {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(42px, 24px, 0) scale(1.06);
+  }
+  66% {
+    transform: translate3d(-24px, 36px, 0) scale(0.96);
+  }
+}
+
+@keyframes mesh-drift-crimson {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(52px, -18px, 0) scale(1.08);
+  }
+  75% {
+    transform: translate3d(18px, 34px, 0) scale(0.95);
+  }
+}
+
+@keyframes mesh-drift-burgundy {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  35% {
+    transform: translate3d(-38px, -26px, 0) scale(1.05);
+  }
+  70% {
+    transform: translate3d(34px, -14px, 0) scale(0.97);
+  }
+}
+
+@keyframes mesh-drift-ivory {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-44px, 28px, 0) scale(1.07);
+  }
+}

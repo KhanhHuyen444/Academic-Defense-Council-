@@ -1,51 +1,47 @@
-import dotenv from 'dotenv';
-import { PrismaClient, UserRole } from '@prisma/client';
+import { randomBytes } from 'node:crypto';
+import { UserRole } from '@prisma/client';
+import { prisma } from '../src/lib/prisma.js';
 
-dotenv.config({ path: '../.env' });
+const demoUsers = [
+  {
+    id: '00000000-0000-0000-0000-000000000001',
+    email: 'student@demo.edu',
+    role: UserRole.STUDENT,
+    fullName: 'Sinh viên mẫu',
+    studentCode: 'SV001',
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000002',
+    email: 'lecturer@demo.edu',
+    role: UserRole.LECTURER,
+    fullName: 'Giảng viên mẫu',
+    studentCode: null,
+  },
+] as const;
 
-const prisma = new PrismaClient();
-
-async function main() {
-  const demoUsers = [
-    {
-      id: '00000000-0000-0000-0000-000000000001',
-      email: 'student@demo.edu',
-      passwordHash: 'demo-password-hash',
-      fullName: 'Sinh viên Mẫu',
-      studentCode: 'SV001',
-      role: UserRole.STUDENT,
-    },
-    {
-      id: '00000000-0000-0000-0000-000000000002',
-      email: 'lecturer@demo.edu',
-      passwordHash: 'demo-password-hash',
-      fullName: 'Giảng viên Mẫu',
-      studentCode: null,
-      role: UserRole.LECTURER,
-    },
-  ];
-
-  for (const user of demoUsers) {
-    await prisma.user.upsert({
-      where: { id: user.id },
-      update: {
-        email: user.email,
-        fullName: user.fullName,
-        studentCode: user.studentCode,
-        role: user.role,
-      },
-      create: user,
-    });
+async function seed() {
+  if (process.env.AUTH_DEMO_BYPASS !== 'true' || process.env.NODE_ENV === 'production') {
+    throw new Error('Demo seed disabled');
   }
 
-  console.log('Seeded demo users: student@demo.edu, lecturer@demo.edu');
+  await prisma.$transaction(async (tx) => {
+    for (const user of demoUsers) {
+      const saved = await tx.user.upsert({
+        where: { id: user.id },
+        update: {},
+        // Demo accounts have no usable password.
+        create: { ...user, passwordHash: 'disabled:' + randomBytes(32).toString('hex') },
+      });
+      if (saved.email !== user.email || saved.role !== user.role) {
+        throw new Error('Demo identity conflict');
+      }
+    }
+  });
 }
 
-main()
-  .catch((err) => {
-    console.error('Seed failed:', err);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
+seed()
+  .finally(() => prisma.$disconnect())
+  .catch(() => {
+    console.error('Demo seed failed. Check environment, database and demo identities.');
+    process.exitCode = 1;
   });

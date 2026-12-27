@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { AccessError } from '../types/apiError.js';
 
 export interface AuthUser {
   id: string;
@@ -32,4 +33,14 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
 
   // TODO (Ngày 5-6): Xác thực Bearer JWT token
   return res.status(401).json({ error: 'Unauthorized: Missing or invalid token' });
+}
+
+// Opt-in adapter. Keep /api/me's existing demo and legacy 401 behavior intact.
+export function documentAuth(req: Request, res: Response, next: NextFunction) {
+  if (process.env.AUTH_DEMO_BYPASS !== 'true') return next(new AccessError('INVALID_USER'));
+  const role = req.header('x-demo-role');
+  if (role !== undefined && role !== 'STUDENT' && role !== 'LECTURER') {
+    return next(new AccessError('NOT_AUTHORIZED'));
+  }
+  return authMiddleware(req, res, next);
 }

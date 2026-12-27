@@ -26,7 +26,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         disabled={disabled}
         onClick={handleMockSpeak}
         title={latestAiText ? 'VoiceBar stub - chờ tích hợp Web Speech API' : 'Bật micro'}
-        className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white hover:bg-slate-100 disabled:opacity-50"
+        className="px-3 py-2 text-sm border border-border-strong rounded-sm bg-card text-foreground hover:bg-muted disabled:opacity-50"
       >
         Mic (V1 Stub)
       </button>
