@@ -219,6 +219,39 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
 }
 ```
 
+#### Error Response Schema và HTTP Status / Error Codes (§4.3–4.4 — Backend ↔ AI Service)
+
+Khi xử lý thất bại, `/defense/start` và `/defense/respond` trả về JSON lỗi kiểm soát (không lộ stack trace, API key hay prompt nội bộ) và vẫn bảo toàn `tech_logs` đã phát sinh trong request:
+
+```json
+{
+  "error": {
+    "code": "LLM_TIMEOUT",
+    "message": "Yêu cầu tới mô hình AI bị quá thời gian phản hồi."
+  },
+  "tech_logs": []
+}
+```
+
+| HTTP | `error.code` | Ý nghĩa |
+|---:|---|---|
+| 400 | `INVALID_INPUT` | Request thiếu trường, sai kiểu dữ liệu hoặc sai ràng buộc đầu vào (`condition != "C"`, `max_followups_per_topic` ngoài `1..3`) |
+| 400 | `INVALID_STATE_SNAPSHOT` | `state_snapshot` thiếu, `schema_version != 1`, thiếu trường bắt buộc của `SharedState`/`DomainContext`/`TurnRecord` hoặc sai invariant lịch sử/RAG |
+| 400 | `STATE_ID_MISMATCH` | `session_id` hoặc `thesis_id` trong request không khớp `state_snapshot` |
+| 409 | `TURN_CONFLICT` | `turn_id` không khớp lượt đang chờ của `state_snapshot` |
+| 409 | `TURN_ALREADY_ANSWERED` | Lượt hỏi đã có câu trả lời trước đó |
+| 422 | `RAG_EMPTY_CHUNKS` | Không truy xuất được đoạn trích dẫn phù hợp trong `pgvector` |
+| 429 | `LLM_RATE_LIMIT` | Nhà cung cấp AI giới hạn tần suất gọi |
+| 500 | `INTERNAL_ERROR` | Lỗi xử lý nội bộ tại AI Service |
+| 502 | `RAG_THESIS_MISMATCH` | Kết quả retrieval trả sai `thesis_id` |
+| 502 | `INVALID_LLM_OUTPUT` | Output JSON từ LLM không đúng schema |
+| 502 | `CITATION_VALIDATION_FAILED` | Câu hỏi LLM sinh ra có trích dẫn nguồn không hợp lệ |
+| 502 | `LLM_PROVIDER_ERROR` | Lỗi xử lý chung từ nhà cung cấp AI |
+| 503 | `RAG_RETRIEVAL_UNAVAILABLE` | Dịch vụ truy xuất RAG tạm thời không khả dụng |
+| 503 | `LLM_UNAVAILABLE` | Dịch vụ mô hình AI tạm thời không khả dụng |
+| 503 | `LLM_PROVIDER_MISCONFIGURED` | Cấu hình kết nối nhà cung cấp AI chưa hợp lệ |
+| 504 | `LLM_TIMEOUT` | Quá thời gian chờ phản hồi từ mô hình AI |
+
 ### 4.5. AI Assessment theo Rubric 3 (Tuyền) — `POST /assessment/evaluate`
 **Request:**
 ```json

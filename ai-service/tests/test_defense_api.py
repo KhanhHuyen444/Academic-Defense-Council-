@@ -696,6 +696,143 @@ class TestDefenseAPI(unittest.TestCase):
         self.assertEqual(body_cit["error"]["code"], "CITATION_VALIDATION_FAILED")
         self.assertEqual(len(body_cit["tech_logs"]), 2)
 
+    def test_strict_snapshot_validation_rejects_missing_fields_float_bool_counters(self):
+        from app.models.state import SharedState
+
+        # Giữ default khi khởi tạo SharedState mới trong Python
+        fresh = SharedState(session_id=SESSION_ID, thesis_id=THESIS_ID)
+        self.assertEqual(fresh.condition, "C")
+        self.assertEqual(fresh.current_topic, "research_problem")
+
+        self._wire_dependencies()
+        start_data = self._start_valid_session()
+        base_snap = start_data["state_snapshot"]
+
+        def _post_snap(snap: Dict[str, Any]):
+            return self.client.post(
+                "/defense/respond",
+                json={
+                    "session_id": SESSION_ID,
+                    "thesis_id": THESIS_ID,
+                    "turn_id": start_data["turn_id"],
+                    "student_answer": "Trả lời kiểm thử.",
+                    "input_mode": "CHAT",
+                    "state_snapshot": snap,
+                },
+            )
+
+        # 1) Thiếu các fields bắt buộc (current_topic, unresolved_issues, condition, domain_context.summary, TurnRecord keys)
+        for missing_state_key in (
+            "current_topic",
+            "unresolved_issues",
+            "condition",
+            "asked_topics",
+            "resolved_topics",
+        ):
+            snap = json.loads(json.dumps(base_snap))
+            del snap["state"][missing_state_key]
+            r = _post_snap(snap)
+            self.assertEqual(r.status_code, 400, f"Phải từ chối thiếu {missing_state_key}")
+            self.assertEqual(r.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+        snap_no_summary = json.loads(json.dumps(base_snap))
+        del snap_no_summary["state"]["domain_context"]["summary"]
+        r_no_summary = _post_snap(snap_no_summary)
+        self.assertEqual(r_no_summary.status_code, 400)
+        self.assertEqual(r_no_summary.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+        for missing_turn_key in ("evidence_chunks", "student_answer"):
+            snap_turn = json.loads(json.dumps(base_snap))
+            del snap_turn["state"]["history"][0][missing_turn_key]
+            r_turn = _post_snap(snap_turn)
+            self.assertEqual(r_turn.status_code, 400, f"Phải từ chối TurnRecord thiếu {missing_turn_key}")
+            self.assertEqual(r_turn.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+        # 2) schema_version float/bool
+        for bad_ver in (1.0, True):
+            snap_ver = json.loads(json.dumps(base_snap))
+            snap_ver["schema_version"] = bad_ver
+            r_ver = _post_snap(snap_ver)
+            self.assertEqual(r_ver.status_code, 400, f"Phải từ chối schema_version={bad_ver!r}")
+            self.assertEqual(r_ver.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+        # 3) Counter sai kiểu (bool / float / numeric string)
+        for counter_key, bad_val in (
+            ("turn_index", True),
+            ("turn_index", 1.0),
+            ("followups_on_current_topic", False),
+            ("followups_on_current_topic", "0"),
+            ("max_followups_per_topic", 3.0),
+        ):
+            snap_cnt = json.loads(json.dumps(base_snap))
+            snap_cnt["state"][counter_key] = bad_val
+            r_cnt = _post_snap(snap_cnt)
+            self.assertEqual(r_cnt.status_code, 400, f"Phải từ chối {counter_key}={bad_val!r}")
+            self.assertEqual(r_cnt.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+        snap_turn_idx = json.loads(json.dumps(base_snap))
+        snap_turn_idx["state"]["history"][0]["turn_index"] = 1.0
+        r_tidx = _post_snap(snap_turn_idx)
+        self.assertEqual(r_tidx.status_code, 400)
+        self.assertEqual(r_tidx.json()["error"]["code"], "INVALID_STATE_SNAPSHOT")
+
+    def test_downstream_value_error_and_unknown_exception_hide_secrets_and_keep_tech_logs(self):
+        self._wire_dependencies()
+        start_data = self._start_valid_session()
+        valid_snap = start_data["state_snapshot"]
+
+        sentinel = "SENTINEL_DB_PASSWORD_SHOULD_NOT_LEAK_98765"
+
+        # 1) ValueError phát sinh ở tầng downstream sau khi Classifier đã chạy -> 500 INTERNAL_ERROR, không lộ sentinel
+        self.script_queue.extend(
+            [
+                {
+                    "classification": "PARTIAL",
+                    "rationale": "Thiếu cơ chế đối soát",
+                    "missing_aspects": ["đối soát mã vạch"],
+                    "probe_opportunities": [],
+                    "contradiction_detected": False,
+                },
+                ValueError(f"internal parse failure with {sentinel}"),
+            ]
+        )
+        r_val_err = self.client.post(
+            "/defense/respond",
+            json={
+                "session_id": SESSION_ID,
+                "thesis_id": THESIS_ID,
+                "turn_id": start_data["turn_id"],
+                "student_answer": "Trả lời ngắn.",
+                "input_mode": "CHAT",
+                "state_snapshot": valid_snap,
+            },
+        )
+        self.assertEqual(r_val_err.status_code, 500)
+        body_val = r_val_err.json()
+        self.assertEqual(body_val["error"]["code"], "INTERNAL_ERROR")
+        self.assertNotIn(sentinel, json.dumps(body_val))
+        self.assertEqual(len(body_val["tech_logs"]), 2)
+        self.assertEqual(body_val["tech_logs"][0]["phase"], "ANSWER_CLASSIFICATION")
+        self.assertEqual(body_val["tech_logs"][1]["phase"], "QUESTION_GENERATION")
+
+        # 2) Exception không xác định trên /defense/start -> 500 INTERNAL_ERROR, không lộ sentinel
+        self.script_queue.append(RuntimeError(f"unexpected crash {sentinel}"))
+        r_unk = self.client.post(
+            "/defense/start",
+            json={
+                "session_id": SESSION_ID,
+                "thesis_id": THESIS_ID,
+                "condition": "C",
+                "max_followups_per_topic": 3,
+                "domain_context": _sample_domain(),
+            },
+        )
+        self.assertEqual(r_unk.status_code, 500)
+        body_unk = r_unk.json()
+        self.assertEqual(body_unk["error"]["code"], "INTERNAL_ERROR")
+        self.assertNotIn(sentinel, json.dumps(body_unk))
+        self.assertEqual(len(body_unk["tech_logs"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

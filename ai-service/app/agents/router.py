@@ -85,6 +85,128 @@ class TechLogDTO(BaseModel):
     latency_ms: int = Field(ge=0)
 
 
+REQUIRED_SHARED_STATE_KEYS = (
+    "session_id",
+    "thesis_id",
+    "condition",
+    "turn_index",
+    "current_topic",
+    "current_agent",
+    "followups_on_current_topic",
+    "max_followups_per_topic",
+    "covered_topics",
+    "asked_topics",
+    "resolved_topics",
+    "unresolved_issues",
+    "history",
+    "domain_context",
+    "last_retrieved_chunks",
+    "last_retrieval_query",
+)
+
+REQUIRED_TURN_RECORD_KEYS = (
+    "turn_id",
+    "turn_index",
+    "agent_role",
+    "strategy",
+    "raw_ai_question",
+    "student_answer",
+    "evidence_chunks",
+)
+
+
+def _is_strict_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _validate_raw_state_snapshot_dict(data: Dict[str, Any]) -> None:
+    expected_top = {"schema_version", "current_turn_id", "state"}
+    missing_top = sorted(expected_top - set(data.keys()))
+    extra_top = sorted(set(data.keys()) - expected_top)
+    if missing_top or extra_top:
+        raise ValueError("Cấu trúc khóa của state_snapshot không hợp lệ")
+
+    if not _is_strict_int(data["schema_version"]) or data["schema_version"] != 1:
+        raise ValueError("schema_version phải đúng số nguyên 1")
+
+    if not isinstance(data["current_turn_id"], str):
+        raise ValueError("current_turn_id phải là chuỗi UUID")
+
+    raw_state = data["state"]
+    if not isinstance(raw_state, dict):
+        raise ValueError("state trong state_snapshot phải là object")
+
+    missing_state = [k for k in REQUIRED_SHARED_STATE_KEYS if k not in raw_state]
+    extra_state = [k for k in raw_state.keys() if k not in REQUIRED_SHARED_STATE_KEYS]
+    if missing_state:
+        raise ValueError(f"state thiếu trường bắt buộc: {', '.join(missing_state)}")
+    if extra_state:
+        raise ValueError(f"state chứa trường không hợp lệ: {', '.join(extra_state)}")
+
+    for str_key in ("session_id", "thesis_id", "condition", "current_topic", "current_agent"):
+        if not isinstance(raw_state[str_key], str) or not raw_state[str_key].strip():
+            raise ValueError(f"state.{str_key} phải là chuỗi không rỗng")
+
+    if not isinstance(raw_state["last_retrieval_query"], str) or not raw_state["last_retrieval_query"].strip():
+        raise ValueError("state.last_retrieval_query phải là chuỗi không rỗng")
+
+    for int_key in ("turn_index", "followups_on_current_topic", "max_followups_per_topic"):
+        if not _is_strict_int(raw_state[int_key]):
+            raise ValueError(f"state.{int_key} phải là số nguyên (int)")
+
+    for list_key in ("covered_topics", "asked_topics", "resolved_topics", "unresolved_issues"):
+        val = raw_state[list_key]
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            raise ValueError(f"state.{list_key} phải là mảng chuỗi")
+
+    raw_domain = raw_state["domain_context"]
+    if not isinstance(raw_domain, dict):
+        raise ValueError("state.domain_context phải là object đầy đủ 7 trường")
+    validate_domain_context_raw(raw_domain)
+
+    raw_history = raw_state["history"]
+    if not isinstance(raw_history, list) or not raw_history:
+        raise ValueError("state.history phải là danh sách không rỗng")
+
+    for idx, raw_turn in enumerate(raw_history):
+        if not isinstance(raw_turn, dict):
+            raise ValueError(f"state.history[{idx}] phải là object")
+        missing_turn = [k for k in REQUIRED_TURN_RECORD_KEYS if k not in raw_turn]
+        extra_turn = [k for k in raw_turn.keys() if k not in REQUIRED_TURN_RECORD_KEYS]
+        if missing_turn or extra_turn:
+            raise ValueError(f"state.history[{idx}] thiếu hoặc dư khóa")
+        for t_str in ("turn_id", "agent_role", "strategy", "raw_ai_question"):
+            if not isinstance(raw_turn[t_str], str) or not raw_turn[t_str].strip():
+                raise ValueError(f"state.history[{idx}].{t_str} phải là chuỗi không rỗng")
+        if not _is_strict_int(raw_turn["turn_index"]):
+            raise ValueError(f"state.history[{idx}].turn_index phải là số nguyên (int)")
+        if raw_turn["student_answer"] is not None and not isinstance(raw_turn["student_answer"], str):
+            raise ValueError(f"state.history[{idx}].student_answer phải là chuỗi hoặc null")
+        raw_evs = raw_turn["evidence_chunks"]
+        if not isinstance(raw_evs, list):
+            raise ValueError(f"state.history[{idx}].evidence_chunks phải là danh sách")
+        for ev_idx, ev in enumerate(raw_evs):
+            if not isinstance(ev, dict):
+                raise ValueError(f"state.history[{idx}].evidence_chunks[{ev_idx}] phải là object")
+            if set(ev.keys()) != {"chunk_id", "page_number", "snippet"}:
+                raise ValueError(f"state.history[{idx}].evidence_chunks[{ev_idx}] sai khóa")
+            if not _is_strict_int(ev["page_number"]):
+                raise ValueError(f"evidence_chunks[{ev_idx}].page_number phải là số nguyên (int)")
+
+    raw_chunks = raw_state["last_retrieved_chunks"]
+    if not isinstance(raw_chunks, list) or not raw_chunks:
+        raise ValueError("state.last_retrieved_chunks phải là danh sách không rỗng")
+    for c_idx, chunk in enumerate(raw_chunks):
+        if not isinstance(chunk, dict):
+            raise ValueError(f"state.last_retrieved_chunks[{c_idx}] phải là object")
+        if set(chunk.keys()) != {"chunk_id", "page_number", "content", "score"}:
+            raise ValueError(f"state.last_retrieved_chunks[{c_idx}] sai khóa")
+        if not _is_strict_int(chunk["page_number"]):
+            raise ValueError(f"last_retrieved_chunks[{c_idx}].page_number phải là số nguyên (int)")
+        if isinstance(chunk["score"], bool) or not isinstance(chunk["score"], (int, float)):
+            raise ValueError(f"last_retrieved_chunks[{c_idx}].score phải là số")
+
+
 class DefenseStateSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -92,10 +214,17 @@ class DefenseStateSnapshot(BaseModel):
     current_turn_id: str
     state: SharedState
 
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_raw_snapshot_before_defaults(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not isinstance(data.get("state"), SharedState):
+            _validate_raw_state_snapshot_dict(data)
+        return data
+
     @field_validator("schema_version", mode="before")
     @classmethod
-    def _reject_bool_schema_version(cls, value: Any) -> Any:
-        if isinstance(value, bool):
+    def _reject_non_strict_int_schema_version(cls, value: Any) -> Any:
+        if not _is_strict_int(value):
             raise ValueError("schema_version phải là số nguyên 1")
         return value
 
@@ -113,6 +242,13 @@ class DefenseStartRequest(BaseModel):
     condition: Literal["C"] = "C"
     max_followups_per_topic: int = Field(default=3, ge=1, le=3)
     domain_context: DomainContext
+
+    @field_validator("max_followups_per_topic", mode="before")
+    @classmethod
+    def _check_strict_max_followups(cls, value: Any) -> Any:
+        if not _is_strict_int(value):
+            raise ValueError("max_followups_per_topic phải là số nguyên trong khoảng 1..3")
+        return value
 
     @field_validator("session_id")
     @classmethod
@@ -236,7 +372,7 @@ def _validate_respond_snapshot(req: DefenseRespondRequest) -> None:
         raise DefenseAPIError(
             status_code=400,
             error_code="INVALID_STATE_SNAPSHOT",
-            message=f"Snapshot chứa định danh không hợp lệ: {exc}",
+            message="Snapshot chứa định danh UUID không hợp lệ.",
         ) from exc
 
     if state.condition != "C":
@@ -298,7 +434,7 @@ def _validate_respond_snapshot(req: DefenseRespondRequest) -> None:
             raise DefenseAPIError(
                 status_code=400,
                 error_code="INVALID_STATE_SNAPSHOT",
-                message=str(exc),
+                message="Snapshot chứa turn_id không hợp lệ trong history.",
             ) from exc
 
         if canonical_tid in seen_turn_ids:
@@ -353,7 +489,7 @@ def _validate_respond_snapshot(req: DefenseRespondRequest) -> None:
         raise DefenseAPIError(
             status_code=400,
             error_code="INVALID_STATE_SNAPSHOT",
-            message=f"Citation của lượt hiện tại không khớp với RAG context trong snapshot: {exc}",
+            message="Citation của lượt hiện tại không khớp với RAG context trong snapshot.",
         ) from exc
 
     if snapshot.current_turn_id.lower() != latest_turn.turn_id.lower():
@@ -461,13 +597,6 @@ def _map_execution_exception(exc: Exception, tlog: TechnicalLogger) -> DefenseAP
             status_code=502,
             error_code="LLM_PROVIDER_ERROR",
             message="Lỗi xử lý từ nhà cung cấp mô hình AI.",
-            tech_logs=logs,
-        )
-    if isinstance(exc, ValueError):
-        return DefenseAPIError(
-            status_code=400,
-            error_code="INVALID_INPUT",
-            message=str(exc),
             tech_logs=logs,
         )
     return DefenseAPIError(
