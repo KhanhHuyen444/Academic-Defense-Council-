@@ -112,16 +112,31 @@ def extract_domain_context(
 
     raw_json = _strip_json_fences(resp.text)
     data = json.loads(raw_json)
+    if not isinstance(data, dict):
+        raise ValueError("DomainContext từ LLM phải là JSON object.")
+
+    required_llm_keys = ("field", "topic", "technologies", "methodology", "key_objectives", "summary")
+    missing_or_null = [k for k in required_llm_keys if k not in data or data[k] is None]
+    if missing_or_null:
+        raise ValueError(
+            f"DomainContext trích xuất thiếu hoặc null tại: {', '.join(missing_or_null)}"
+        )
+
+    if not isinstance(data["technologies"], list) or not isinstance(data["key_objectives"], list):
+        raise ValueError("technologies và key_objectives trong DomainContext phải là mảng chuỗi.")
+
     data["thesis_id"] = thesis_id
 
     # Chuẩn hóa đảm bảo đúng 7 trường theo API_CONTRACT.md
     normalized = {
         "thesis_id": thesis_id,
-        "field": str(data.get("field", "")).strip(),
-        "topic": str(data.get("topic", "")).strip(),
-        "technologies": [str(x).strip() for x in data.get("technologies", []) if str(x).strip()],
-        "methodology": str(data.get("methodology", "")).strip(),
-        "key_objectives": [str(x).strip() for x in data.get("key_objectives", []) if str(x).strip()],
-        "summary": str(data.get("summary", "")).strip(),
+        "field": str(data["field"]).strip(),
+        "topic": str(data["topic"]).strip(),
+        "technologies": [str(x).strip() for x in data["technologies"] if str(x).strip()],
+        "methodology": str(data["methodology"]).strip(),
+        "key_objectives": [str(x).strip() for x in data["key_objectives"] if str(x).strip()],
+        "summary": str(data["summary"]).strip(),
     }
+    if not normalized["field"] or not normalized["topic"] or not normalized["summary"]:
+        raise ValueError("DomainContext trích xuất thiếu nội dung field, topic hoặc summary.")
     return DomainContext(**normalized)

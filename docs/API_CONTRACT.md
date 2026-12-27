@@ -90,6 +90,37 @@ Backend nhận khóa bổ sung nhưng chỉ xuất bảy khóa trên. Không ép
 }
 ```
 
+#### Error Response Schema và HTTP Status / Error Codes (§4.1–4.2 — Backend ↔ AI Service)
+
+Khi xử lý thất bại, `/rag/ingest` và `/rag/retrieve` trả về JSON lỗi kiểm soát (không lộ đường dẫn nội bộ, API key hay stack trace):
+
+```json
+{
+  "error": {
+    "code": "INVALID_PDF",
+    "message": "Nội dung tệp không đúng chữ ký định dạng PDF."
+  }
+}
+```
+
+| HTTP | `error.code` | Ý nghĩa |
+|---:|---|---|
+| 400 | `INVALID_INPUT` | Request thiếu trường, `thesis_id` không phải UUID hợp lệ khác nil, `query` rỗng hoặc `top_k` ngoài `1..20` |
+| 400 | `INVALID_FILE_PATH` | Đường dẫn tệp PDF không hợp lệ |
+| 403 | `FORBIDDEN_FILE_PATH` | Đường dẫn tệp nằm ngoài thư mục dữ liệu được phép |
+| 404 | `FILE_NOT_FOUND` | Không tìm thấy tệp PDF trong thư mục dữ liệu |
+| 422 | `INVALID_PDF` | Tệp không phải `.pdf`, sai chữ ký `%PDF-`, bị hỏng hoặc không trích xuất được chunk |
+| 422 | `RAG_EMPTY_CHUNKS` | Không tìm thấy chunk phù hợp khi truy vấn `/rag/retrieve` |
+| 429 | `LLM_RATE_LIMIT` | Nhà cung cấp AI giới hạn tần suất khi trích xuất `DomainContext` |
+| 500 | `EMBEDDING_ERROR` | Lỗi sinh vector embedding hoặc sai kích thước 384 |
+| 500 | `INTERNAL_ERROR` | Lỗi xử lý nội bộ tại dịch vụ RAG |
+| 502 | `INVALID_DOMAIN_CONTEXT` | `DomainContext` trích xuất từ LLM thiếu trường hoặc không khớp `thesis_id` |
+| 502 | `RAG_THESIS_MISMATCH` | Kết quả retrieval trả sai `thesis_id` |
+| 502 | `LLM_PROVIDER_ERROR` | Lỗi xử lý từ nhà cung cấp AI khi trích xuất `DomainContext` |
+| 503 | `RAG_DB_ERROR` | Lỗi kết nối hoặc transaction `pgvector` (không ghi đè dữ liệu cũ khi lỗi) |
+| 503 | `LLM_UNAVAILABLE` / `LLM_PROVIDER_MISCONFIGURED` | Dịch vụ hoặc cấu hình nhà cung cấp AI chưa sẵn sàng |
+| 504 | `LLM_TIMEOUT` | Quá thời gian chờ phản hồi từ nhà cung cấp AI khi trích xuất `DomainContext` |
+
 ### 4.3. Khởi tạo phiên phản biện (Huyền) — `POST /defense/start`
 
 > **Hợp đồng nội bộ Backend ↔ AI Service (Stateless AI Service).** Không áp dụng cho DTO Frontend ↔ Backend (§6, §7) và không làm thay đổi MOCK envelope v1 (§7.7).
