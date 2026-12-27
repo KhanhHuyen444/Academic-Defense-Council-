@@ -1,10 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { CloudUpload, FileText, Upload, X } from 'lucide-react'
+import { FileText, Upload, X } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { EDITORIAL_EASE, ScrollReveal } from '@/components/motion/EditorialMotion'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useRole } from '@/context/RoleContext'
 import { createApi } from '@/services/api'
+import { cn } from '@/lib/utils'
+import { CouncilOverviewStrip } from './home/CouncilOverviewStrip'
+import { StudentHero } from './home/StudentHero'
 import { DocumentPreview } from './upload/DocumentPreview'
 import { RecentSessions } from './upload/RecentSessions'
 import { uploadError } from './upload/uploadErrors'
@@ -12,12 +17,18 @@ import { uploadError } from './upload/uploadErrors'
 const currentKey = 'adc.demo.upload.thesis_id'
 
 function restore() {
-  try { return sessionStorage.getItem(currentKey) } catch { return null }
+  try {
+    return sessionStorage.getItem(currentKey)
+  } catch {
+    return null
+  }
 }
 
 function size(bytes: number) {
   if (bytes < 1024) return bytes + ' byte'
-  return bytes < 1024 * 1024 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1024 / 1024).toFixed(2) + ' MiB'
+  return bytes < 1024 * 1024
+    ? (bytes / 1024).toFixed(1) + ' KiB'
+    : (bytes / 1024 / 1024).toFixed(2) + ' MiB'
 }
 
 export function UploadPage() {
@@ -29,6 +40,8 @@ function StudentUpload() {
   const { role } = useRole()
   const navigate = useNavigate()
   const picker = useRef<HTMLInputElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
+  const titleInputRef = useRef<HTMLInputElement>(null)
   const locked = useRef(false)
   const [client] = useState(() => {
     // The mock checks this getter again before each write, even after navigation.
@@ -37,27 +50,44 @@ function StudentUpload() {
       if (!active) throw new DOMException('Trang đã đóng', 'AbortError')
       return role
     })
-    return { api,
-      active: () => active, setActive: (value: boolean) => { active = value } }
+    return {
+      api,
+      active: () => active,
+      setActive: (value: boolean) => {
+        active = value
+      },
+    }
   })
+
   useLayoutEffect(() => {
     client.setActive(true)
     return () => client.setActive(false)
   }, [client])
+
+  useLayoutEffect(() => {
+    if (window.location.hash === '#tai-lieu-luyen-tap') {
+      workspaceRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' })
+    }
+  }, [])
+
   const [id, setId] = useState(restore)
+  const [readyDoc, setReadyDoc] = useState(false)
   const [file, setFile] = useState<File>()
   const [title, setTitle] = useState('')
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
+  const [highlightWorkspace, setHighlightWorkspace] = useState(false)
+  const reduced = useReducedMotion()
 
   function select(files: FileList | null) {
     if (locked.current || !files?.length) return
     const candidate = files[0]
     let issue = ''
     if (files.length !== 1) issue = 'Mỗi lần chỉ chọn một tệp PDF.'
-    else if (!/\.pdf$/i.test(candidate.name) || candidate.type !== 'application/pdf') issue = 'Hãy chọn tệp PDF hợp lệ.'
+    else if (!/\.pdf$/i.test(candidate.name) || candidate.type !== 'application/pdf')
+      issue = 'Hãy chọn tệp PDF hợp lệ.'
     else if (!candidate.size) issue = 'Tệp PDF rỗng. Hãy chọn tệp khác.'
     else if (candidate.size > 20 * 1024 * 1024) issue = 'Tệp vượt quá 20 MiB. Hãy chọn tệp nhỏ hơn.'
     setError(issue)
@@ -66,6 +96,7 @@ function StudentUpload() {
 
   function remember(next: string | null) {
     setId(next)
+    setReadyDoc(false)
     setFile(undefined)
     setTitle('')
     setError('')
@@ -94,73 +125,259 @@ function StudentUpload() {
         if (client.active()) navigate('/defense/' + result.session_id)
       }
     } catch (e) {
-      if (client.active()) setError(uploadError(e, operation === 'upload'
-        ? 'Tải lên thất bại. Hãy thử lại.' : 'Không thể tạo phiên phản biện. Hãy thử lại.'))
+      if (client.active())
+        setError(
+          uploadError(
+            e,
+            operation === 'upload'
+              ? 'Tải lên thất bại. Hãy thử lại.'
+              : 'Không thể tạo phiên phản biện. Hãy thử lại.',
+          ),
+        )
     } finally {
       locked.current = false
       if (client.active()) setBusy(false)
     }
   }
 
+  function handleStartPractice() {
+    workspaceRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+    setHighlightWorkspace(true)
+    setTimeout(() => setHighlightWorkspace(false), 650)
+    if (!id) {
+      setTimeout(() => titleInputRef.current?.focus({ preventScroll: true }), 260)
+    }
+  }
+
+  function handleJumpToHistory() {
+    document.getElementById('phien-gan-day')?.scrollIntoView({
+      behavior: reduced ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }
+
   return (
-    <div className="mx-auto max-w-5xl">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">Tài liệu bảo vệ</h1>
-        <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">DEMO</span>
-      </div>
-      <p className="mt-3 leading-7 text-muted-foreground">Tải lên luận văn, kiểm tra thông tin mẫu và bắt đầu phiên phản biện.</p>
-      <div className="mt-8 grid items-start gap-6 md:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
-        <Card className="min-w-0 p-5 sm:p-7">
-          {id ? (
-            <DocumentPreview key={id} api={client.api} id={id} busy={busy}
-              onStart={() => perform('start')} onReplace={() => remember(null)} />
-          ) : (
-            <form onSubmit={event => { event.preventDefault(); if (file) void perform('upload') }}>
-              <h2 className="text-lg font-semibold">Tải lên luận văn</h2>
-              <input hidden ref={picker} type="file" accept=".pdf,application/pdf" disabled={busy}
-                aria-label="Tệp luận văn PDF" onChange={event => {
-                  select(event.target.files)
-                  event.target.value = ''
-                }} />
-              <div onDragOver={e => { e.preventDefault(); if (!busy) setDrag(true) }}
-                onDragLeave={() => setDrag(false)}
-                onDrop={e => { e.preventDefault(); setDrag(false); select(e.dataTransfer.files) }}
-                className={'mt-5 flex flex-col items-center rounded-lg border border-dashed px-4 py-7 text-center ' +
-                  (drag ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-background')}>
-                {file ? <>
-                  <FileText size={32} aria-hidden />
-                  <p className="mt-3 max-w-full text-sm font-semibold [overflow-wrap:anywhere]">{file.name}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{size(file.size)}</p>
-                </> : <>
-                  <CloudUpload size={38} strokeWidth={1.5} className="text-slate-600" aria-hidden />
-                  <p className="mt-3 font-medium">Kéo thả tệp PDF vào đây</p>
-                  <p className="mt-1 text-sm text-muted-foreground">Một tệp duy nhất · Tối đa 20 MiB</p>
-                </>}
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  <Button className="border bg-white text-primary enabled:hover:bg-muted" disabled={busy}
-                    onClick={() => picker.current?.click()}>{file ? 'Đổi tệp' : 'Chọn tệp PDF'}</Button>
-                  {file && <Button className="bg-transparent text-red-700 enabled:hover:bg-red-50" disabled={busy}
-                    onClick={() => { setFile(undefined); setError('') }}><X size={16} aria-hidden />Bỏ tệp</Button>}
-                </div>
-              </div>
-              <label className="mt-5 block text-sm font-medium" htmlFor="thesis-title">Tiêu đề luận văn</label>
-              <input id="thesis-title" disabled={busy} value={title} aria-required="true"
-                onChange={e => setTitle(e.target.value)} placeholder="Nhập tiêu đề luận văn"
-                className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2.5 text-sm disabled:bg-muted" />
-              {busy && <div className="mt-4">
-                <label htmlFor="upload-progress" className="text-sm">Đang tải lên · {progress}%</label>
-                <progress className="block w-full accent-slate-900" id="upload-progress" value={progress} max={100} />
-              </div>}
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs leading-5 text-muted-foreground">Tệp PDF chỉ được kiểm tra trên thiết bị này.</p>
-                <Button type="submit" disabled={!file || busy}><Upload size={16} aria-hidden />{busy ? 'Đang tải…' : 'Tải lên'}</Button>
-              </div>
-            </form>
-          )}
-          {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
-        </Card>
-        <RecentSessions api={client.api} />
-      </div>
+    <div className="space-y-0">
+      <StudentHero
+        hasReadyDocument={readyDoc}
+        onStartPractice={handleStartPractice}
+        onJumpToHistory={handleJumpToHistory}
+      />
+
+      <ScrollReveal
+        ref={workspaceRef}
+        id="tai-lieu-luyen-tap"
+        aria-labelledby="workspace-heading"
+        className="scroll-mt-8 pt-12 sm:pt-16"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+          <div>
+            <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-primary">
+              Hồ sơ bảo vệ & Phiên làm việc
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <h2
+                id="workspace-heading"
+                className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
+              >
+                Tài liệu bảo vệ
+              </h2>
+              <span className="rounded-sm border border-border-strong bg-card px-2 py-0.5 text-[11px] font-semibold tracking-wider text-burgundy">
+                DEMO
+              </span>
+            </div>
+          </div>
+          <p className="max-w-md text-sm leading-6 text-muted-foreground">
+            Tải lên bản thảo PDF để kiểm tra thông tin mẫu và bắt đầu phiên phản biện, hoặc
+            tiếp tục phiên gần đây ở cột bên phải.
+          </p>
+        </div>
+
+        <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-10">
+          <motion.div
+            layout
+            animate={
+              highlightWorkspace && !reduced
+                ? { scale: [1, 1.01, 1] }
+                : { scale: 1 }
+            }
+            transition={{ duration: 0.4, ease: EDITORIAL_EASE }}
+            className="min-w-0"
+          >
+            <Card
+              className={cn(
+                'min-w-0 p-6 transition-colors duration-300 sm:p-8',
+                highlightWorkspace && 'border-primary',
+              )}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                {id ? (
+                  <DocumentPreview
+                    key={id}
+                    api={client.api}
+                    id={id}
+                    busy={busy}
+                    onStart={() => perform('start')}
+                    onReplace={() => remember(null)}
+                    onReadyChange={setReadyDoc}
+                  />
+                ) : (
+                  <motion.form
+                    key="upload-form"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
+                    onSubmit={event => {
+                      event.preventDefault()
+                      if (file) void perform('upload')
+                    }}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                        Tải lên luận văn
+                      </h3>
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Định dạng PDF · Tối đa 20 MiB
+                      </span>
+                    </div>
+
+                    <input
+                      hidden
+                      ref={picker}
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      disabled={busy}
+                      aria-label="Tệp luận văn PDF"
+                      onChange={event => {
+                        select(event.target.files)
+                        event.target.value = ''
+                      }}
+                    />
+
+                    <div
+                      onDragOver={e => {
+                        e.preventDefault()
+                        if (!busy) setDrag(true)
+                      }}
+                      onDragLeave={() => setDrag(false)}
+                      onDrop={e => {
+                        e.preventDefault()
+                        setDrag(false)
+                        select(e.dataTransfer.files)
+                      }}
+                      className={cn(
+                        'mt-5 flex flex-col items-center rounded-sm border border-dashed px-5 py-9 text-center transition-colors duration-200',
+                        drag
+                          ? 'border-primary bg-[#FAF0F1] dark:bg-[#3A161D]'
+                          : 'border-border-strong bg-background hover:border-foreground/50',
+                      )}
+                    >
+                      {file ? (
+                        <>
+                          <FileText size={28} strokeWidth={1.6} className="text-primary" aria-hidden="true" />
+                          <p className="mt-3 max-w-full text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+                            {file.name}
+                          </p>
+                          <p className="mt-1 text-xs font-medium text-muted-foreground">
+                            {size(file.size)}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <Upload size={26} strokeWidth={1.6} className="text-burgundy" aria-hidden="true" />
+                          <p className="mt-3 text-sm font-semibold text-foreground">
+                            Kéo thả tệp PDF vào đây
+                          </p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Một tệp duy nhất · Tối đa 20 MiB
+                          </p>
+                        </>
+                      )}
+
+                      <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                        <Button
+                          className="border border-border-strong bg-card text-foreground enabled:hover:bg-muted"
+                          disabled={busy}
+                          onClick={() => picker.current?.click()}
+                        >
+                          {file ? 'Đổi tệp' : 'Chọn tệp PDF'}
+                        </Button>
+                        {file && (
+                          <Button
+                            className="border border-transparent bg-transparent text-primary enabled:hover:bg-[#FAF0F1] dark:enabled:hover:bg-[#3A161D]"
+                            disabled={busy}
+                            onClick={() => {
+                              setFile(undefined)
+                              setError('')
+                            }}
+                          >
+                            <X size={15} aria-hidden="true" />
+                            <span>Bỏ tệp</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-6">
+                      <label
+                        className="block text-sm font-semibold text-foreground"
+                        htmlFor="thesis-title"
+                      >
+                        Tiêu đề luận văn
+                      </label>
+                      <input
+                        ref={titleInputRef}
+                        id="thesis-title"
+                        disabled={busy}
+                        value={title}
+                        aria-required="true"
+                        onChange={e => setTitle(e.target.value)}
+                        placeholder="Ví dụ: Thiết kế hệ thống hỗ trợ tra cứu học liệu thông minh"
+                        className="mt-2 w-full rounded-sm border border-border-strong bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/75 focus:border-primary focus:outline-none disabled:bg-muted"
+                      />
+                    </div>
+
+                    {busy && (
+                      <div className="mt-5 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                          <label htmlFor="upload-progress">Đang tải lên · {progress}%</label>
+                        </div>
+                        <progress
+                          className="editorial-progress block w-full"
+                          id="upload-progress"
+                          value={progress}
+                          max={100}
+                        />
+                      </div>
+                    )}
+
+                    <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
+                      <p className="text-xs leading-5 text-muted-foreground">
+                        Tệp PDF chỉ được kiểm tra cục bộ trên thiết bị này.
+                      </p>
+                      <Button type="submit" disabled={!file || busy} className="px-5">
+                        <Upload size={15} aria-hidden="true" />
+                        <span>{busy ? 'Đang tải…' : 'Tải lên'}</span>
+                      </Button>
+                    </div>
+                  </motion.form>
+                )}
+              </AnimatePresence>
+
+              {error && (
+                <p role="alert" className="mt-4 text-sm font-medium text-primary">
+                  {error}
+                </p>
+              )}
+            </Card>
+          </motion.div>
+
+          <RecentSessions api={client.api} />
+        </div>
+      </ScrollReveal>
+
+      <CouncilOverviewStrip />
     </div>
   )
 }

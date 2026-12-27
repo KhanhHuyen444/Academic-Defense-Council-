@@ -22,6 +22,10 @@ test('Frontend Foundation · Chrome', async t => {
   })
   const base = vite.resolvedUrls.local[0]
   const heading = async text => page.getByRole('heading', { level: 1, name: text, exact: true }).waitFor()
+  const studentHome = async () => {
+    await page.getByRole('heading', { level: 1, name: /Vững vàng bảo vệ luận văn\s+trước hội đồng phản biện/ }).waitFor()
+    await page.getByRole('heading', { level: 2, name: 'Tài liệu bảo vệ', exact: true }).waitFor()
+  }
   const open = async path => page.goto(new URL(path, base).href)
   const role = name => page.getByRole('button', { name, exact: true })
   async function selected(name, path) {
@@ -31,7 +35,7 @@ test('Frontend Foundation · Chrome', async t => {
   }
   await t.test('Navbar, default student, role navigation and refresh', async () => {
     await open('/')
-    await heading('Tài liệu bảo vệ')
+    await studentHome()
     await selected('Sinh viên', '/')
     assert.ok(await page.getByRole('navigation').isVisible())
     await role('Giảng viên').click()
@@ -57,7 +61,7 @@ test('Frontend Foundation · Chrome', async t => {
       await heading(text)
     }
     await page.getByRole('link', { name: 'Về trang chính' }).click()
-    await heading('Tài liệu bảo vệ')
+    await studentHome()
   })
   await t.test('Defense deep link retains the supplied route parameter on reload', async () => {
     const param = 'route-parameter-test'
@@ -74,7 +78,7 @@ test('Frontend Foundation · Chrome', async t => {
         await open(path)
         await page.locator('main h1').waitFor()
         await page.evaluate(() => globalThis.document.fonts.ready)
-        assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth), path + ' ' + width)
+        assert.ok(await pOverflowCheck(page), path + ' ' + width)
         assert.ok(await role('Giảng viên').isVisible())
       }
     }
@@ -84,3 +88,7 @@ test('Frontend Foundation · Chrome', async t => {
     assert.deepEqual(errors, [])
   })
 })
+
+async function pOverflowCheck(page) {
+  return page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth)
+}
