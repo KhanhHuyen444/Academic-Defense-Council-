@@ -7,8 +7,8 @@ import os
 import re
 from typing import List, Optional
 
-from app.adapters.llm_adapter import BaseLLMAdapter, get_llm_adapter
-from app.models.state import DomainContext
+from app.adapters.llm_adapter import BaseLLMAdapter, LLMConfigurationError, get_llm_adapter
+from app.models.state import DomainContext, validate_non_nil_uuid
 from app.rag.pdf_parser import PageContent
 
 DOMAIN_CONTEXT_SYSTEM_PROMPT = """Bạn là chuyên gia phân tích khóa luận/báo cáo học thuật tiếng Việt.
@@ -66,11 +66,22 @@ def select_context_excerpt(pages: List[PageContent], max_chars: int = 12000) -> 
     return "\n\n".join(parts)
 
 
+_PLACEHOLDER_API_KEYS = {
+    "",
+    "your-personal-gemini-free-tier-key",
+    "your-api-key",
+    "changeme",
+}
+
+
 def build_domain_context_prompt(pages: List[PageContent], thesis_id: str, max_chars: int = 12000) -> str:
-    """Tạo user prompt để trích xuất DomainContext."""
-    excerpt = select_context_excerpt(pages, max_chars=max_chars)
+    """Tạo user prompt để trích xuất DomainContext (đã loại bỏ PII khỏi excerpt)."""
+    from app.agents.data_loader import sanitize_pii_for_llm
+
+    canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
+    excerpt = sanitize_pii_for_llm(select_context_excerpt(pages, max_chars=max_chars))
     return (
-        f"thesis_id: {thesis_id}\n\n"
+        f"thesis_id: {canonical_thesis_id}\n\n"
         "Dưới đây là nội dung trích xuất từ khóa luận PDF (kèm số trang thực):\n\n"
         f"{excerpt}\n\n"
         "Hãy trích xuất đối tượng JSON DomainContext gồm đúng 7 trường theo yêu cầu."
@@ -95,15 +106,16 @@ def extract_domain_context(
     if not pages:
         raise ValueError("Danh sách trang PDF rỗng, không thể trích xuất DomainContext.")
 
+    canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
+
     api_key = os.getenv("LLM_API_KEY", "").strip()
-    if adapter is None and (not api_key or api_key.startswith("your-personal-")):
-        raise RuntimeError(
-            "Chưa cấu hình LLM_API_KEY hợp lệ trong file .env. "
-            "Vui lòng dán Gemini API key cá nhân để gọi trích xuất DomainContext bằng LLM."
+    if adapter is None and (api_key in _PLACEHOLDER_API_KEYS or api_key.startswith("your-personal-")):
+        raise LLMConfigurationError(
+            "Chưa cấu hình LLM_API_KEY hợp lệ trong cấu hình môi trường."
         )
 
     llm = adapter or get_llm_adapter()
-    user_prompt = build_domain_context_prompt(pages, thesis_id=thesis_id, max_chars=max_chars)
+    user_prompt = build_domain_context_prompt(pages, thesis_id=canonical_thesis_id, max_chars=max_chars)
     resp = llm.generate(
         system_prompt=DOMAIN_CONTEXT_SYSTEM_PROMPT,
         user_prompt=user_prompt,
@@ -112,16 +124,29 @@ def extract_domain_context(
 
     raw_json = _strip_json_fences(resp.text)
     data = json.loads(raw_json)
-    data["thesis_id"] = thesis_id
 
-    # Chuẩn hóa đảm bảo đúng 7 trường theo API_CONTRACT.md
-    normalized = {
-        "thesis_id": thesis_id,
-        "field": str(data.get("field", "")).strip(),
-        "topic": str(data.get("topic", "")).strip(),
-        "technologies": [str(x).strip() for x in data.get("technologies", []) if str(x).strip()],
-        "methodology": str(data.get("methodology", "")).strip(),
-        "key_objectives": [str(x).strip() for x in data.get("key_objectives", []) if str(x).strip()],
-        "summary": str(data.get("summary", "")).strip(),
-    }
-    return DomainContext(**normalized)
+    from app.agents.data_loader import (
+        sanitize_domain_context_for_llm,
+        validate_domain_context_raw,
+    )
+
+    # Validate raw JSON đủ 7 trường, đúng kiểu dữ liệu và không tự ghi đè thesis_id
+    validated = validate_domain_context_raw(data)
+    if validated.thesis_id.lower() != canonical_thesis_id:
+        raise ValueError(
+            f"DomainContext.thesis_id ({validated.thesis_id}) không khớp thesis_id tài liệu ({canonical_thesis_id})."
+        )
+
+    cleaned = DomainContext(
+        thesis_id=canonical_thesis_id,
+        field=validated.field.strip(),
+        topic=validated.topic.strip(),
+        technologies=[item.strip() for item in validated.technologies if item.strip()],
+        methodology=validated.methodology.strip(),
+        key_objectives=[item.strip() for item in validated.key_objectives if item.strip()],
+        summary=validated.summary.strip(),
+    )
+    sanitized = sanitize_domain_context_for_llm(cleaned)
+    if not sanitized.field or not sanitized.topic or not sanitized.summary:
+        raise ValueError("DomainContext trích xuất thiếu nội dung field, topic hoặc summary.")
+    return sanitized

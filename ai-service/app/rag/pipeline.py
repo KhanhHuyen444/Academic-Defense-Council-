@@ -9,10 +9,10 @@ from typing import List, Optional, Sequence, Tuple
 from pydantic import BaseModel
 
 from app.adapters.llm_adapter import BaseLLMAdapter
-from app.models.state import DomainContext
+from app.models.state import DomainContext, validate_non_nil_uuid
 from app.rag.chunker import DocumentChunk, chunk_pages
 from app.rag.domain_extractor import extract_domain_context
-from app.rag.embedder import LocalEmbedder, get_embedder
+from app.rag.embedder import EXPECTED_EMBEDDING_DIM, LocalEmbedder, get_embedder
 from app.rag.pdf_parser import PageContent, parse_pdf
 from app.rag.vector_store import RetrievedChunk, search_similar_chunks, upsert_document_chunks
 
@@ -86,6 +86,47 @@ def process_pdf_local(
     return pages, chunks, embeddings
 
 
+class InvalidPDFError(ValueError):
+    """Tệp PDF rỗng, không đọc được hoặc không có văn bản hợp lệ."""
+
+
+class EmbeddingValidationError(RuntimeError):
+    """Vector embedding thiếu, sai số chiều quy định hoặc là zero vector."""
+
+
+class RetrievalResultValidationError(RuntimeError):
+    """Kết quả trả về từ vector store không hợp lệ (ví dụ score không hữu hạn)."""
+
+
+def _validate_embedding_vector(emb: Sequence[float], label: str) -> None:
+    if len(emb) != EXPECTED_EMBEDDING_DIM:
+        raise EmbeddingValidationError(
+            f"{label} sai kích thước ({len(emb)} != {EXPECTED_EMBEDDING_DIM})."
+        )
+    if not all(
+        not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+        for v in emb
+    ):
+        raise EmbeddingValidationError(f"{label} chứa giá trị không hữu hạn.")
+    if not any(v != 0.0 for v in emb):
+        raise EmbeddingValidationError(f"{label} không được là zero vector.")
+
+
+def _validate_chunks_and_embeddings(
+    chunks: Sequence[DocumentChunk],
+    embeddings: Sequence[Sequence[float]],
+) -> None:
+    if not chunks:
+        raise InvalidPDFError("Không trích xuất được đoạn văn bản (chunk) nào từ tệp PDF.")
+    if len(chunks) != len(embeddings):
+        raise EmbeddingValidationError("Số lượng chunks và vectors embedding không khớp.")
+
+    for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
+        if not chunk.content or not chunk.content.strip():
+            raise InvalidPDFError(f"Chunk tại vị trí {idx} bị rỗng.")
+        _validate_embedding_vector(emb, f"Embedding tại vị trí {idx}")
+
+
 def ingest_document(
     thesis_id: str,
     file_path: str | Path,
@@ -96,31 +137,38 @@ def ingest_document(
     database_url: Optional[str] = None,
     store_to_db: bool = True,
 ) -> IngestResponse:
-    """Chạy toàn bộ pipeline /rag/ingest."""
+    """Chạy toàn bộ pipeline /rag/ingest theo thứ tự an toàn dữ liệu:
+    Parse + Chunk + Embed -> Extract & Validate DomainContext -> Atomic DB upsert -> READY.
+    """
+    canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
     pages, chunks, embeddings = process_pdf_local(
-        thesis_id=thesis_id,
+        thesis_id=canonical_thesis_id,
         file_path=file_path,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
         embedder=embedder,
     )
+    _validate_chunks_and_embeddings(chunks, embeddings)
+
+    # Hoàn tất trích xuất và kiểm tra DomainContext trước khi chạm vào bảng document_chunks
+    domain_context = extract_domain_context(
+        pages=pages,
+        thesis_id=canonical_thesis_id,
+        adapter=llm_adapter,
+    )
+    if domain_context.thesis_id.lower() != canonical_thesis_id:
+        raise ValueError("DomainContext.thesis_id không khớp thesis_id của tài liệu.")
 
     if store_to_db:
         upsert_document_chunks(
-            thesis_id=thesis_id,
+            thesis_id=canonical_thesis_id,
             chunks=chunks,
             embeddings=embeddings,
             database_url=database_url,
         )
 
-    domain_context = extract_domain_context(
-        pages=pages,
-        thesis_id=thesis_id,
-        adapter=llm_adapter,
-    )
-
     return IngestResponse(
-        thesis_id=thesis_id,
+        thesis_id=canonical_thesis_id,
         status="READY",
         total_pages=len(pages),
         total_chunks=len(chunks),
@@ -135,13 +183,31 @@ def retrieve_chunks(
     embedder: Optional[LocalEmbedder] = None,
     database_url: Optional[str] = None,
 ) -> RetrieveResponse:
-    """Chạy truy vấn /rag/retrieve qua pgvector."""
+    """Chạy truy vấn /rag/retrieve qua pgvector, lọc chính xác thesis_id."""
+    canonical_thesis_id = validate_non_nil_uuid(thesis_id, "thesis_id")
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        raise ValueError("query không được để trống.")
+    if type(top_k) is not int or top_k < 1 or top_k > 20:
+        raise ValueError("top_k phải là số nguyên trong khoảng 1..20.")
+
     emb_model = embedder or get_embedder()
-    query_emb = emb_model.embed_query(query)
+    query_emb = emb_model.embed_query(cleaned_query)
+    _validate_embedding_vector(query_emb, "Query embedding")
+
     chunks = search_similar_chunks(
-        thesis_id=thesis_id,
+        thesis_id=canonical_thesis_id,
         query_embedding=query_emb,
         top_k=top_k,
         database_url=database_url,
     )
-    return RetrieveResponse(thesis_id=thesis_id, chunks=chunks)
+    for chunk in chunks:
+        if (
+            isinstance(chunk.score, bool)
+            or not isinstance(chunk.score, (int, float))
+            or not math.isfinite(chunk.score)
+        ):
+            raise RetrievalResultValidationError(
+                f"Chunk {chunk.chunk_id} trả về từ retrieval có score không hữu hạn."
+            )
+    return RetrieveResponse(thesis_id=canonical_thesis_id, chunks=chunks)
