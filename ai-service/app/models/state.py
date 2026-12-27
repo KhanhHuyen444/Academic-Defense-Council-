@@ -159,3 +159,5 @@ class SharedState(BaseModel):
     unresolved_issues: List[str] = Field(default_factory=list)
     history: List[TurnRecord] = Field(default_factory=list)
     domain_context: Optional[DomainContext] = None
+    last_retrieved_chunks: List[RetrievedChunk] = Field(default_factory=list)
+    last_retrieval_query: Optional[str] = None

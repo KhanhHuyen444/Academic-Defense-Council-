@@ -174,14 +174,14 @@ def _format_session_context(state: SharedState, max_history_turns: int = 4) -> D
         for t in recent
     ]
     return {
-        "current_topic": state.current_topic,
+        "current_topic": sanitize_pii_for_llm(state.current_topic),
         "turn_index": state.turn_index,
         "followups_on_current_topic": state.followups_on_current_topic,
         "max_followups_per_topic": state.max_followups_per_topic,
-        "covered_topics": state.covered_topics,
-        "asked_topics": state.asked_topics,
-        "resolved_topics": state.resolved_topics,
-        "unresolved_issues": state.unresolved_issues,
+        "covered_topics": [sanitize_pii_for_llm(t) for t in state.covered_topics],
+        "asked_topics": [sanitize_pii_for_llm(t) for t in state.asked_topics],
+        "resolved_topics": [sanitize_pii_for_llm(t) for t in state.resolved_topics],
+        "unresolved_issues": [sanitize_pii_for_llm(item) for item in state.unresolved_issues],
         "previous_question": sanitize_pii_for_llm(last_turn.raw_ai_question)
         if last_turn
         else None,
@@ -274,13 +274,21 @@ def build_classifier_prompt(
 
     safe_domain = sanitize_domain_context_for_llm(domain_context).model_dump()
     rag_items = _format_rag_context(retrieved_chunks, max_chunks=max_chunks, max_chars_per_chunk=500)
+    sanitized_history = []
+    for item in (recent_history_summary or []):
+        sanitized_history.append(
+            {
+                k: sanitize_pii_for_llm(v) if isinstance(v, str) else v
+                for k, v in item.items()
+            }
+        )
 
     payload = {
         "current_question": sanitize_pii_for_llm(current_question),
         "student_answer": sanitize_pii_for_llm(student_answer),
         "domain_context": safe_domain,
         "evidence_chunks": rag_items,
-        "recent_history": list(recent_history_summary or []),
+        "recent_history": sanitized_history,
     }
     schema_hint = {
         "classification": "ADEQUATE | PARTIAL | VAGUE | EVASIVE | CONTRADICTORY",

@@ -1,11 +1,18 @@
 import uuid
-from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field
+from typing import Any, List, Optional, Sequence, Tuple
 
 from app.adapters.llm_adapter import BaseLLMAdapter, LLMResponse
 from app.agents.citation_validator import ValidatedQuestionResult, validate_question_and_citations
 from app.agents.classifier import AnswerClassifier
+from app.agents.data_loader import sanitize_pii_for_llm
 from app.agents.prompts import build_question_prompt, prepare_rag_chunks
+from app.agents.rag_retriever import (
+    RetrieverFn,
+    build_retrieval_query,
+    normalize_retrieved_chunks,
+    retrieve_topic_chunks,
+)
 from app.models.state import (
     AgentRole,
     AnswerClassificationOutput,
@@ -64,6 +71,8 @@ class OrchestratorTurnResult:
     question_response: LLMResponse
     classifier_response: Optional[LLMResponse]
     validation: ValidatedQuestionResult
+    retrieval_query: Optional[str] = None
+    retrieved_chunks: List[RetrievedChunk] = field(default_factory=list)
 
 
 def _next_topic_and_agent(
@@ -176,23 +185,27 @@ def select_strategy_and_agent(
 
 
 class DefenseOrchestrator:
-    """Điều phối Condition C — Multi-Agent Adaptive trong phạm vi D1.5."""
+    """Điều phối Condition C — Multi-Agent Adaptive trong phạm vi D1.5 & D2.1."""
 
     def __init__(
         self,
         adapter: BaseLLMAdapter,
         classifier: Optional[AnswerClassifier] = None,
+        retriever_fn: Optional[RetrieverFn] = None,
+        top_k: int = 4,
     ) -> None:
         self._adapter = adapter
         self._classifier = classifier or AnswerClassifier(adapter)
+        self._retriever_fn = retriever_fn
+        self._top_k = max(1, top_k)
 
     def start_session(
         self,
         state: SharedState,
-        retrieved_chunks: Sequence[RetrievedChunk],
+        retrieved_chunks: Optional[Sequence[Any]] = None,
     ) -> OrchestratorTurnResult:
         if state.condition != "C":
-            raise ValueError("D1.5 chỉ hỗ trợ Condition C")
+            raise ValueError("Chỉ hỗ trợ Condition C")
         if state.domain_context is None:
             raise ValueError("SharedState.domain_context là bắt buộc")
         if state.domain_context.thesis_id.lower() != state.thesis_id.lower():
@@ -202,15 +215,34 @@ class DefenseOrchestrator:
 
         decision = select_strategy_and_agent(state, classification=None)
         working = state.model_copy(deep=True)
+
+        retrieval_query: Optional[str] = None
+        if retrieved_chunks is None:
+            retrieval_query = build_retrieval_query(
+                domain_context=state.domain_context,
+                agent_role=decision.agent_role,
+                current_topic=decision.next_topic,
+                strategy=decision.strategy,
+            )
+            active_chunks = retrieve_topic_chunks(
+                thesis_id=state.thesis_id,
+                domain_context=state.domain_context,
+                query=retrieval_query,
+                top_k=self._top_k,
+                retriever_fn=self._retriever_fn,
+            )
+        else:
+            active_chunks = normalize_retrieved_chunks(retrieved_chunks)
+
         system_prompt, user_prompt = build_question_prompt(
             role=decision.agent_role,
             strategy=decision.strategy,
             domain_context=state.domain_context,
-            retrieved_chunks=retrieved_chunks,
+            retrieved_chunks=active_chunks,
             state=working,
         )
 
-        sent_chunks = prepare_rag_chunks(retrieved_chunks)
+        sent_chunks = prepare_rag_chunks(active_chunks)
         raw_output, q_resp = self._adapter.generate_structured(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -222,7 +254,7 @@ class DefenseOrchestrator:
 
         validated = validate_question_and_citations(
             raw_output,
-            retrieved_chunks,
+            active_chunks,
             sent_chunks=sent_chunks,
         )
 
@@ -241,6 +273,8 @@ class DefenseOrchestrator:
         next_state.current_agent = decision.agent_role
         next_state.current_topic = decision.next_topic
         next_state.followups_on_current_topic = 0
+        next_state.last_retrieved_chunks = list(active_chunks)
+        next_state.last_retrieval_query = retrieval_query
         _append_unique(next_state.asked_topics, decision.next_topic)
         next_state.history.append(new_turn)
 
@@ -251,16 +285,35 @@ class DefenseOrchestrator:
             question_response=q_resp,
             classifier_response=None,
             validation=validated,
+            retrieval_query=retrieval_query,
+            retrieved_chunks=list(active_chunks),
         )
+
+    @staticmethod
+    def _resolve_prior_evidence_chunks(
+        state: SharedState,
+        latest_turn: TurnRecord,
+    ) -> List[RetrievedChunk]:
+        if state.last_retrieved_chunks:
+            return list(state.last_retrieved_chunks)
+        return [
+            RetrievedChunk(
+                chunk_id=ev.chunk_id,
+                page_number=ev.page_number,
+                content=ev.snippet,
+                score=1.0,
+            )
+            for ev in latest_turn.evidence_chunks
+        ]
 
     def respond_turn(
         self,
         state: SharedState,
         student_answer: str,
-        retrieved_chunks: Sequence[RetrievedChunk],
+        retrieved_chunks: Optional[Sequence[Any]] = None,
     ) -> OrchestratorTurnResult:
         if state.condition != "C":
-            raise ValueError("D1.5 chỉ hỗ trợ Condition C")
+            raise ValueError("Chỉ hỗ trợ Condition C")
         if state.domain_context is None:
             raise ValueError("SharedState.domain_context là bắt buộc")
         if state.domain_context.thesis_id.lower() != state.thesis_id.lower():
@@ -274,19 +327,30 @@ class DefenseOrchestrator:
         if latest_turn.student_answer is not None:
             raise ValueError("Lượt hỏi hiện tại đã có câu trả lời")
 
-        # 1. Phân loại câu trả lời sinh viên (chỉ thực hiện ngoài mutation state)
+        explicit_chunks = (
+            normalize_retrieved_chunks(retrieved_chunks)
+            if retrieved_chunks is not None
+            else None
+        )
+        classification_chunks = (
+            explicit_chunks
+            if explicit_chunks is not None
+            else self._resolve_prior_evidence_chunks(state, latest_turn)
+        )
+
+        # 1. Phân loại câu trả lời sinh viên dựa trên ngữ cảnh & bằng chứng của câu hỏi trước (chỉ gọi 1 lần)
         classification, c_resp = self._classifier.classify(
             current_question=latest_turn.raw_ai_question,
             student_answer=student_answer,
             domain_context=state.domain_context,
-            retrieved_chunks=retrieved_chunks,
+            retrieved_chunks=classification_chunks,
             history=state.history[:-1],
         )
 
-        # 2. Chọn strategy & agent hoàn toàn bằng code
+        # 2. Chọn strategy & chủ đề/agent tiếp theo hoàn toàn bằng code
         decision = select_strategy_and_agent(state, classification)
 
-        # 3. Chuẩn bị working copy chứa câu trả lời vừa nhận để truyền vào Prompt Builder
+        # 3. Chuẩn bị working copy (chỉ commit nếu retrieval + LLM + validation thành công)
         working = state.model_copy(deep=True)
         working.history[-1].student_answer = student_answer
         working.current_topic = decision.next_topic
@@ -295,7 +359,7 @@ class DefenseOrchestrator:
         _append_unique(working.asked_topics, state.current_topic)
 
         topic_prefix = f"[{state.current_topic}] "
-        unresolved: List[str] = list(working.unresolved_issues)
+        unresolved: List[str] = [sanitize_pii_for_llm(item) for item in working.unresolved_issues]
 
         if decision.strategy == "MOVE_ON":
             _append_unique(working.covered_topics, state.current_topic)
@@ -304,39 +368,61 @@ class DefenseOrchestrator:
                 _append_unique(working.resolved_topics, state.current_topic)
                 unresolved = [item for item in unresolved if not item.startswith(topic_prefix)]
             else:
-                # Hết follow-up budget nhưng sinh viên vẫn chưa đạt -> giữ nguyên unresolved_issues
-                # và bổ sung khía cạnh còn thiếu của lượt cuối (không đánh dấu topic đã giải quyết).
                 added_any = False
                 for item in classification.missing_aspects:
-                    cleaned = item.strip()
+                    cleaned = sanitize_pii_for_llm(item).strip()
                     if cleaned:
                         tagged = f"{topic_prefix}{cleaned}"
                         _append_unique(unresolved, tagged)
                         added_any = True
                 if not added_any:
-                    fallback_note = f"{topic_prefix}{classification.rationale.strip()}"
+                    fallback_note = f"{topic_prefix}{sanitize_pii_for_llm(classification.rationale).strip()}"
                     _append_unique(unresolved, fallback_note)
         elif classification.classification == "ADEQUATE":
-            # Khi sinh viên đã trả lời đạt trọng tâm ở chủ đề hiện tại, xóa các thiếu sót cũ của chủ đề này
-            # nhưng vẫn giữ các vấn đề chưa giải quyết từ chủ đề khác (nếu có).
             unresolved = [item for item in unresolved if not item.startswith(topic_prefix)]
         else:
             for item in classification.missing_aspects:
-                cleaned = item.strip()
+                cleaned = sanitize_pii_for_llm(item).strip()
                 if cleaned:
                     _append_unique(unresolved, f"{topic_prefix}{cleaned}")
         working.unresolved_issues = unresolved
+
+        # 4. Adaptive Retrieval cho chủ đề & strategy mới (nếu không truyền explicit chunks)
+        retrieval_query: Optional[str] = None
+        if explicit_chunks is None:
+            focus_terms: Sequence[str] = ()
+            if decision.strategy == "CLARIFY":
+                focus_terms = classification.missing_aspects or working.unresolved_issues
+            elif decision.strategy == "PROBE":
+                focus_terms = classification.probe_opportunities or classification.missing_aspects
+
+            retrieval_query = build_retrieval_query(
+                domain_context=state.domain_context,
+                agent_role=decision.agent_role,
+                current_topic=decision.next_topic,
+                strategy=decision.strategy,
+                focus_terms=focus_terms,
+            )
+            active_chunks = retrieve_topic_chunks(
+                thesis_id=state.thesis_id,
+                domain_context=state.domain_context,
+                query=retrieval_query,
+                top_k=self._top_k,
+                retriever_fn=self._retriever_fn,
+            )
+        else:
+            active_chunks = explicit_chunks
 
         system_prompt, user_prompt = build_question_prompt(
             role=decision.agent_role,
             strategy=decision.strategy,
             domain_context=state.domain_context,
-            retrieved_chunks=retrieved_chunks,
+            retrieved_chunks=active_chunks,
             state=working,
         )
 
-        # 4. Sinh câu hỏi & validate citation trên đúng chunks đã gửi vào LLM trước khi xác nhận state mới
-        sent_chunks = prepare_rag_chunks(retrieved_chunks)
+        # 5. Sinh câu hỏi & validate citation trên đúng chunks vừa retrieve trước khi xác nhận state mới
+        sent_chunks = prepare_rag_chunks(active_chunks)
         raw_output, q_resp = self._adapter.generate_structured(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -348,7 +434,7 @@ class DefenseOrchestrator:
 
         validated = validate_question_and_citations(
             raw_output,
-            retrieved_chunks,
+            active_chunks,
             sent_chunks=sent_chunks,
         )
 
@@ -364,6 +450,8 @@ class DefenseOrchestrator:
         )
 
         working.turn_index = next_turn_index
+        working.last_retrieved_chunks = list(active_chunks)
+        working.last_retrieval_query = retrieval_query
         working.history.append(new_turn)
 
         return OrchestratorTurnResult(
@@ -373,4 +461,6 @@ class DefenseOrchestrator:
             question_response=q_resp,
             classifier_response=c_resp,
             validation=validated,
+            retrieval_query=retrieval_query,
+            retrieved_chunks=list(active_chunks),
         )

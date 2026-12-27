@@ -19,9 +19,9 @@ DEFAULT_MOCKS_DIR = Path(__file__).resolve().parents[1] / "rag" / "mocks"
 
 # Xóa / che thông tin định danh cá nhân phổ biến trước khi gửi ngữ cảnh cho LLM
 _LABELED_PII_RE = re.compile(
-    r"(?im)^((?:sinh\s*viên\s*thực\s*hiện|tác\s*giả|học\s*viên|người\s*thực\s*hiện|"
+    r"(?im)(?:^|(?<=[\s\],;]))((?:sinh\s*viên\s*thực\s*hiện|tác\s*giả|học\s*viên|người\s*thực\s*hiện|"
     r"giảng\s*viên\s*hướng\s*dẫn|gvhd|mssv|mã\s*sinh\s*viên|mã\s*số\s*sinh\s*viên)"
-    r"\s*:\s*)(.+)$"
+    r"\s*:\s*)([^,;\n]+)"
 )
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+84|0)(?:[\s.-]?\d){8,10}(?!\d)")
