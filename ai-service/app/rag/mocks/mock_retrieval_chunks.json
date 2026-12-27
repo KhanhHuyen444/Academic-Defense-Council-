@@ -1,0 +1,65 @@
+{
+  "thesis_id": "11111111-1111-4111-8111-111111111111",
+  "chunks": [
+    {
+      "chunk_id": "a10f22c1-a1c6-4d1f-8b67-5ae95aea9604",
+      "page_number": 5,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nCHƯƠNG 3. PHƯƠNG PHÁP NGHIÊN CỨU VÀ KIẾN TRÚC HỆ THỐNG\nPhương pháp nghiên cứu: Design Science Research kết hợp thực nghiệm đối chứng trên dữ liệu bán hàng\nlịch sử và vận hành thử nghiệm.\nQuy trình gồm 5 bước chính: (1) Khảo sát quy trình kiểm kê và xác định điểm nghẽn; (2) Thiết kế mô hình dữ\nliệu kho bất biến (immutable stock ledger) trên PostgreSQL; (3) Phát triển dịch vụ dự báo XGBoost thông\nqua FastAPI; (4) Xây dựng dashboard cảnh báo trên React; (5) Đánh giá đối chứng giữa quy trình cũ và hệ\nthống mới.\nCơ chế xác minh số lượng tồn kho thực tế được triển khai qua phiếu kiểm kê định kỳ hằng tuần: nhân viên",
+      "score": 0.6994
+    },
+    {
+      "chunk_id": "26c6406e-a0ba-4ee5-9f08-233ec4fbe090",
+      "page_number": 8,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nCHƯƠNG 6. KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN\nKhóa luận đã hoàn thiện nguyên mẫu hệ thống quản lý tồn kho ứng dụng dự báo nhu cầu kết hợp quy trình\nđối soát minh bạch, chứng minh hiệu quả cả về độ chính xác dữ liệu lẫn tối ưu chi phí vận hành.\nHạn chế chính của đề tài là tập dữ liệu thử nghiệm mới giới hạn trong phạm vi 2 cửa hàng bán lẻ nội địa và\nchưa tích hợp biến thời tiết hoặc sự kiện vĩ mô. Trong hướng phát triển tiếp theo, nhóm sẽ nghiên cứu mô\nhình học chuyển giao (transfer learning) để xử lý sản phẩm mới và bổ sung cảnh báo bất thường theo thời\ngian thực.\nTài liệu tham khảo: Chen & Guestrin (2016), XGBoost: A Scalable Tree Boosting System; Hevner et al.",
+      "score": 0.6436
+    },
+    {
+      "chunk_id": "00e2384e-5dca-481d-af77-3a1f425b0b09",
+      "page_number": 2,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nTÓM TẮT KHÓA LUẬN\nNghiên cứu này đề xuất và xây dựng hệ thống quản lý tồn kho thông minh ứng dụng mô hình dự báo nhu\ncầu XGBoost cho doanh nghiệp bán lẻ vừa và nhỏ tại Việt Nam. Bài toán cốt lõi là giảm sai lệch dữ liệu tồn\nkho giữa hệ thống và thực tế, đồng thời hạn chế tình trạng đứt gãy chuỗi cung ứng hoặc dư thừa hàng hóa\ntrong kho.\nHệ thống được phát triển theo kiến trúc hiện đại gồm backend FastAPI bằng Python, cơ sở dữ liệu\nPostgreSQL kết hợp lưu trữ lịch sử giao dịch theo thời gian thực, giao diện quản trị React với TypeScript và\nTailwind CSS. Mô-đun dự báo được huấn luyện trên dữ liệu bán hàng 24 tháng của chuỗi cửa hàng mẫu.",
+      "score": 0.5472
+    },
+    {
+      "chunk_id": "bbab3211-2f2b-4faa-9e3f-9fcea43df25b",
+      "page_number": 1,
+      "content": "TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN\nKHOA HỆ THỐNG THÔNG TIN\nKHÓA LUẬN TỐT NGHIỆP\nĐề tài:\nHệ thống quản lý tồn kho ứng dụng dự báo nhu cầu bằng XGBoost\nNgành: Hệ thống thông tin quản lý\nSinh viên thực hiện: Nguyễn Thái Bình\nNăm học: 2026\nTrang 1",
+      "score": 0.5089
+    },
+    {
+      "chunk_id": "5ec46d9a-e257-472c-a4d4-34a0f437dc8c",
+      "page_number": 3,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nCHƯƠNG 1. GIỚI THIỆU VÀ MỤC TIÊU NGHIÊN CỨU\nTrong bối cảnh thương mại điện tử phát triển mạnh, doanh nghiệp bán lẻ vừa và nhỏ phải xử lý hàng nghìn\nmã sản phẩm (SKU) trên nhiều kênh bán hàng khác nhau. Việc ghi nhận nhập xuất kho thủ công thường dẫn\nđến chênh lệch giữa số liệu trên phần mềm và số lượng thực tế tại kho.\nMục tiêu nghiên cứu\n- Giảm sai lệch dữ liệu tồn kho thông qua cơ chế đối soát mã vạch và nhật ký biến động bất biến.\n- Xây dựng mô hình dự báo nhu cầu bán hàng ngắn hạn sử dụng XGBoost với độ chính xác cao hơn\nphương pháp trung bình trượt.\n- Tự động cảnh báo điểm đặt hàng lại (Reorder Point) giúp giảm thiểu rủi ro hết hàng vào giờ cao điểm.",
+      "score": 0.5074
+    },
+    {
+      "chunk_id": "38b6d426-7a46-4f6e-a7b8-3ae7cd69a227",
+      "page_number": 8,
+      "content": "thời\ngian thực.\nTài liệu tham khảo: Chen & Guestrin (2016), XGBoost: A Scalable Tree Boosting System; Hevner et al.\n(2004), Design Science in Information Systems Research.\nTrang 8",
+      "score": 0.4559
+    },
+    {
+      "chunk_id": "f198db48-e742-4715-8a36-3d61d14c3e21",
+      "page_number": 7,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nCHƯƠNG 5. KẾT QUẢ THỰC NGHIỆM VÀ ĐÁNH GIÁ\nTrên tập kiểm thử độc lập 2 tháng, mô hình XGBoost đạt MAPE 11,8%, MAE 4,3 đơn vị sản phẩm/ngày và\nRMSE 6,7. So với đường cơ sở trung bình trượt 7 ngày (MAPE 21,4%) và Prophet (MAPE 15,2%), mô hình\nđề xuất cải thiện rõ rệt ở nhóm sản phẩm có biến động khuyến mãi.\nSau 8 tuần chạy thử nghiệm tại 2 cửa hàng, tỷ lệ hết hàng đột xuất giảm từ 14% xuống 5,6%, thời gian lập\nkế hoạch đặt hàng hằng tuần rút ngắn từ 4 giờ xuống còn 35 phút. Nhân viên kho đánh giá giao diện React\nrõ ràng và dễ thao tác trên màn hình laptop.\nĐối với các mặt hàng mới chưa đủ lịch sử bán (cold-start), sai số dự báo vẫn còn cao ở mức 26,5% do thiếu",
+      "score": 0.437
+    },
+    {
+      "chunk_id": "3c0b77f2-b1af-40c9-942a-ce6ac0ec4cb6",
+      "page_number": 4,
+      "content": "Khóa luận tốt nghiệp - Quản lý tồn kho & Dự báo nhu cầu\nCHƯƠNG 2. CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ\nThuật toán XGBoost (Extreme Gradient Boosting) là phương pháp học máy tăng cường cây quyết định có\nkhả năng xử lý tốt dữ liệu dạng bảng với nhiều đặc trưng phi tuyến như ngày trong tuần, mùa vụ, chương\ntrình khuyến mãi và độ trễ bán hàng (lag features).\nBên cạnh đó, mô hình Prophet được sử dụng làm đường cơ sở so sánh (baseline) nhằm kiểm chứng độ ổn\nđịnh của chuỗi thời gian theo tuần và tháng. Chỉ số đánh giá chính gồm MAE, RMSE và MAPE.\nVề mặt công nghệ phần mềm, hệ thống sử dụng FastAPI cho tầng dịch vụ REST API hiệu năng cao,\nPostgreSQL làm cơ sở dữ liệu quan hệ đảm bảo tính toàn vẹn ACID cho giao dịch kho, React và TypeScript",
+      "score": 0.4249
+    },
+    {
+      "chunk_id": "92c4771e-1eeb-45c2-aa97-24dd937ebbfb",
+      "page_number": 3,
+      "content": "bình trượt.\n- Tự động cảnh báo điểm đặt hàng lại (Reorder Point) giúp giảm thiểu rủi ro hết hàng vào giờ cao điểm.\n- Đánh giá hiệu quả hệ thống thông qua thực nghiệm đối chứng trên dữ liệu bán hàng thực tế.\nPhạm vi đề tài tập trung vào các nhóm hàng tiêu dùng nhanh (FMCG) có tần suất xuất nhập hằng ngày,\nkhông bao gồm quản lý chuỗi lạnh và vận tải quốc tế.\nTrang 3",
+      "score": 0.3938
+    },
+    {
+      "chunk_id": "191f0be7-a050-49bb-a8b5-678c32a3e9c6",
+      "page_number": 5,
+      "content": "hệ\nthống mới.\nCơ chế xác minh số lượng tồn kho thực tế được triển khai qua phiếu kiểm kê định kỳ hằng tuần: nhân viên\nquét mã vạch bằng thiết bị di động, hệ thống tự động so sánh với số dư sổ sách và ghi nhận biên bản chênh\nlệch kèm nguyên nhân kiểm duyệt.\nTrang 5",
+      "score": 0.3903
+    }
+  ]
+}
