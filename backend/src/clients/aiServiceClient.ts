@@ -15,12 +15,38 @@ export interface IngestResponse {
   domain_context: DomainContextDto;
 }
 
+export const RAG_CONTRACT_ERROR_CODES = [
+  'INVALID_INPUT',
+  'INVALID_FILE_PATH',
+  'FORBIDDEN_FILE_PATH',
+  'FILE_NOT_FOUND',
+  'INVALID_PDF',
+  'RAG_EMPTY_CHUNKS',
+  'LLM_RATE_LIMIT',
+  'EMBEDDING_ERROR',
+  'INTERNAL_ERROR',
+  'INVALID_DOMAIN_CONTEXT',
+  'RAG_THESIS_MISMATCH',
+  'LLM_PROVIDER_ERROR',
+  'RAG_DB_ERROR',
+  'LLM_UNAVAILABLE',
+  'LLM_PROVIDER_MISCONFIGURED',
+  'LLM_TIMEOUT',
+] as const;
+
+export type RagContractErrorCode = (typeof RAG_CONTRACT_ERROR_CODES)[number];
+const VALID_RAG_ERROR_CODES = new Set<string>(RAG_CONTRACT_ERROR_CODES);
+
 export type AIServiceErrorCode = 'CONFIGURATION_ERROR' | 'INVALID_REQUEST' | 'TIMEOUT'
   | 'NETWORK_ERROR' | 'HTTP_4XX' | 'HTTP_5XX' | 'HTTP_ERROR' | 'INVALID_JSON'
   | 'INVALID_RESPONSE' | 'THESIS_ID_MISMATCH' | 'INVALID_DOMAIN_CONTEXT';
 
 export class AIServiceError extends Error {
-  constructor(readonly code: AIServiceErrorCode, readonly httpStatus?: number) {
+  constructor(
+    readonly code: AIServiceErrorCode,
+    readonly httpStatus?: number,
+    readonly errorCode?: RagContractErrorCode,
+  ) {
     super(code);
     this.name = 'AIServiceError';
   }
@@ -53,6 +79,13 @@ function object(value: unknown): value is Record<string, unknown> {
 
 function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function readRagErrorCode(value: unknown): RagContractErrorCode | undefined {
+  if (!object(value) || !object(value.error)) return undefined;
+  const code = value.error.code;
+  if (typeof code !== 'string' || !VALID_RAG_ERROR_CODES.has(code)) return undefined;
+  return code as RagContractErrorCode;
 }
 
 function parseResponse(value: unknown, thesisId: string): IngestResponse {
@@ -101,7 +134,14 @@ export function createAIServiceClient(options: ClientOptions = {}) {
       });
       if (!response.ok) {
         const code = response.status >= 500 ? 'HTTP_5XX' : response.status >= 400 ? 'HTTP_4XX' : 'HTTP_ERROR';
-        throw new AIServiceError(code, response.status);
+        let errorCode: RagContractErrorCode | undefined;
+        try {
+          errorCode = readRagErrorCode(await response.json());
+        } catch {
+          if (controller.signal.aborted) throw new AIServiceError('TIMEOUT');
+          // Malformed or non-JSON error body: fall back cleanly to HTTP_4XX/HTTP_5XX.
+        }
+        throw new AIServiceError(code, response.status, errorCode);
       }
       let payload: unknown;
       try {

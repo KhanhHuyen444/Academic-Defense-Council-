@@ -37,11 +37,11 @@ async function fixture(t, ids = [id]) {
     },
     async findUnique({ where }) { return rows.get(where.id) ?? null; },
   };
-  const calls = [];
-  const ingest = async key => { calls.push(key); return result(key); };
+  const calls = [], ingestArgs = [];
+  const ingest = async (key, filePath) => { calls.push(key); ingestArgs.push({ thesisId: key, filePath }); return result(key); };
   const service = options => createRagIngestionService({ db: { document }, storageRoot: root,
     ingest, report: event => events.push(event), ...options });
-  return { root, rows, operations, events, document, calls, service };
+  return { root, rows, operations, events, document, calls, ingestArgs, service };
 }
 
 test('claims then saves READY and metadata together', async t => {
@@ -160,3 +160,141 @@ for (const scenario of ['claim throws', 'ready throws', 'failed throws', 'delete
     assert.ok(f.events.length > 0);
   });
 }
+
+test('completion update count=0 while document stays PROCESSING transitions to FAILED and reports incident', async t => {
+  const f = await fixture(t);
+  const update = f.document.updateMany.bind(f.document);
+  f.document.updateMany = async args => {
+    if (args.data.status === 'READY') {
+      f.operations.push({ where: { ...args.where }, data: structuredClone(args.data) });
+      return { count: 0 };
+    }
+    return update(args);
+  };
+  await f.service().processDocumentIngestion(id);
+  assert.equal(f.rows.get(id).status, 'FAILED');
+  assert.deepEqual(f.events, [{ documentId: id, code: 'DATABASE_COMPLETE_FAILED' }]);
+  assert.deepEqual(f.operations.at(-1), {
+    where: { id, status: 'PROCESSING' },
+    data: { status: 'FAILED' },
+  });
+});
+
+for (const terminalStatus of ['READY', 'FAILED']) {
+  test(`does not overwrite existing ${terminalStatus} when completion update fails`, async t => {
+    // 1) count=0 because another writer already moved row to READY or FAILED
+    const f0 = await fixture(t);
+    const update0 = f0.document.updateMany.bind(f0.document);
+    f0.document.updateMany = async args => {
+      if (args.data.status === 'READY') {
+        f0.operations.push({ where: { ...args.where }, data: structuredClone(args.data) });
+        Object.assign(f0.rows.get(id), { status: terminalStatus, totalPages: 77 });
+        return { count: 0 };
+      }
+      return update0(args);
+    };
+    await f0.service().processDocumentIngestion(id);
+    assert.equal(f0.rows.get(id).status, terminalStatus);
+    assert.equal(f0.rows.get(id).totalPages, 77);
+    assert.deepEqual(f0.events, [{ documentId: id, code: 'DATABASE_COMPLETE_FAILED' }]);
+    assert.equal(f0.operations.some(op => op.data.status === 'FAILED'), false);
+
+    // 2) READY update throws after another writer already set READY or FAILED
+    const fErr = await fixture(t);
+    const updateErr = fErr.document.updateMany.bind(fErr.document);
+    fErr.document.updateMany = async args => {
+      if (args.data.status === 'READY') {
+        Object.assign(fErr.rows.get(id), { status: terminalStatus, totalPages: 88 });
+        throw new Error('connection lost');
+      }
+      return updateErr(args);
+    };
+    await fErr.service().processDocumentIngestion(id);
+    assert.equal(fErr.rows.get(id).status, terminalStatus);
+    assert.equal(fErr.rows.get(id).totalPages, 88);
+    assert.ok(fErr.events.some(e => e.code === 'DATABASE_COMPLETE_FAILED'));
+  });
+}
+
+test('AI_SERVICE_UPLOAD_ROOT builds file_path sent to AI Service and rejects relative root', async t => {
+  const previous = process.env.AI_SERVICE_UPLOAD_ROOT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AI_SERVICE_UPLOAD_ROOT;
+    else process.env.AI_SERVICE_UPLOAD_ROOT = previous;
+  });
+
+  // POSIX mount path
+  process.env.AI_SERVICE_UPLOAD_ROOT = '/shared/ai-uploads';
+  const fPosix = await fixture(t);
+  await fPosix.service().processDocumentIngestion(id);
+  assert.deepEqual(fPosix.ingestArgs, [{ thesisId: id, filePath: `/shared/ai-uploads/documents/${id}.pdf` }]);
+  assert.equal(fPosix.rows.get(id).status, 'READY');
+
+  // Windows mount path
+  process.env.AI_SERVICE_UPLOAD_ROOT = 'C:\\ai-uploads';
+  const fWin = await fixture(t);
+  await fWin.service().processDocumentIngestion(id);
+  assert.deepEqual(fWin.ingestArgs, [{ thesisId: id, filePath: `C:\\ai-uploads\\documents\\${id}.pdf` }]);
+  assert.equal(fWin.rows.get(id).status, 'READY');
+
+  // Relative AI_SERVICE_UPLOAD_ROOT -> fails safely before calling AI Service
+  process.env.AI_SERVICE_UPLOAD_ROOT = 'relative/uploads';
+  const fRel = await fixture(t);
+  await fRel.service().processDocumentIngestion(id);
+  assert.equal(fRel.ingestArgs.length, 0);
+  assert.equal(fRel.rows.get(id).status, 'FAILED');
+});
+
+test('recoverPendingDocuments recovers UPLOADED rows only and never resets PROCESSING', async t => {
+  const processingId = '00000000-0000-4000-8000-000000000003';
+  const f = await fixture(t, [id, second, processingId]);
+  f.rows.get(second).status = 'READY';
+  f.rows.get(processingId).status = 'PROCESSING';
+
+  f.document.findMany = async ({ where }) => {
+    assert.deepEqual(where, { status: 'UPLOADED' });
+    return Array.from(f.rows.entries())
+      .filter(([, row]) => row.status === where.status)
+      .map(([docId]) => ({ id: docId }));
+  };
+
+  const recovered = await f.service().recoverPendingDocuments();
+  assert.deepEqual(recovered, [id]);
+  assert.deepEqual(f.calls, [id]);
+  assert.equal(f.rows.get(id).status, 'READY');
+  assert.equal(f.rows.get(second).status, 'READY');
+  assert.equal(f.rows.get(processingId).status, 'PROCESSING');
+});
+
+test('logs documentId, httpStatus and allowlisted errorCode without leaking raw error body', async t => {
+  const f = await fixture(t);
+  const secret = 'AIza_SECRET_PATH_DO_NOT_LOG';
+  const client = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    timeoutMs: 100,
+    fetch: async () => new Response(
+      JSON.stringify({ error: { code: 'RAG_DB_ERROR', message: secret } }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    ),
+  });
+  await f.service({ ingest: client.ingestDocument }).processDocumentIngestion(id);
+  assert.equal(f.rows.get(id).status, 'FAILED');
+  assert.deepEqual(f.events, [
+    { documentId: id, code: 'HTTP_5XX', httpStatus: 503, errorCode: 'RAG_DB_ERROR' },
+  ]);
+  assert.equal(JSON.stringify(f.events).includes(secret), false);
+});
+
+test('falls back to HTTP_5XX with httpStatus when error body is malformed or code is unknown', async t => {
+  for (const raw of ['{not-json', JSON.stringify({ error: { code: 'NON_CONTRACT_CODE', message: 'secret' } })]) {
+    const f = await fixture(t);
+    const client = createAIServiceClient({
+      baseUrl: 'http://example.invalid',
+      timeoutMs: 100,
+      fetch: async () => new Response(raw, { status: 503 }),
+    });
+    await f.service({ ingest: client.ingestDocument }).processDocumentIngestion(id);
+    assert.equal(f.rows.get(id).status, 'FAILED');
+    assert.deepEqual(f.events, [{ documentId: id, code: 'HTTP_5XX', httpStatus: 503 }]);
+  }
+});

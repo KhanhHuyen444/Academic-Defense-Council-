@@ -58,10 +58,42 @@ for (const status of [400, 404, 422, 500, 503]) {
     let calls = 0;
     const client = clientWith(async () => { calls++; return new Response('', { status }); });
     await assert.rejects(client.ingestDocument(id, '/doc.pdf'), error =>
-      error.code === (status < 500 ? 'HTTP_4XX' : 'HTTP_5XX') && error.httpStatus === status);
+      error.code === (status < 500 ? 'HTTP_4XX' : 'HTTP_5XX') &&
+      error.httpStatus === status &&
+      error.errorCode === undefined);
     assert.equal(calls, 1);
   });
 }
+
+for (const [status, contractCode, expectedCode] of [
+  [422, 'INVALID_PDF', 'HTTP_4XX'],
+  [429, 'LLM_RATE_LIMIT', 'HTTP_4XX'],
+  [503, 'RAG_DB_ERROR', 'HTTP_5XX'],
+  [503, 'LLM_UNAVAILABLE', 'HTTP_5XX'],
+  [504, 'LLM_TIMEOUT', 'HTTP_5XX'],
+]) {
+  test(`HTTP ${status} extracts allowlisted RAG contract error.code ${contractCode}`, async () => {
+    const body = JSON.stringify({ error: { code: contractCode, message: 'secret_do_not_copy' } });
+    const client = clientWith(async () => new Response(body, { status, headers: { 'Content-Type': 'application/json' } }));
+    await assert.rejects(client.ingestDocument(id, '/doc.pdf'), error =>
+      error.code === expectedCode &&
+      error.httpStatus === status &&
+      error.errorCode === contractCode &&
+      !error.message.includes('secret_do_not_copy'));
+  });
+}
+
+test('HTTP error ignores non-contract error.code and malformed JSON body', async () => {
+  for (const raw of [
+    JSON.stringify({ error: { code: 'UNKNOWN_SECRET_CODE', message: 'secret' } }),
+    '{broken-json',
+    '<html>503</html>',
+  ]) {
+    const client = clientWith(async () => new Response(raw, { status: 503 }));
+    await assert.rejects(client.ingestDocument(id, '/doc.pdf'), error =>
+      error.code === 'HTTP_5XX' && error.httpStatus === 503 && error.errorCode === undefined);
+  }
+});
 
 function waitForAbort(signal) {
   return new Promise((_, reject) => {
