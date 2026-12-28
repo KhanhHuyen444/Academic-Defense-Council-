@@ -40,7 +40,7 @@ async function fixture(t, ids = [id]) {
   const calls = [], ingestArgs = [];
   const ingest = async (key, filePath) => { calls.push(key); ingestArgs.push({ thesisId: key, filePath }); return result(key); };
   const service = options => createRagIngestionService({ db: { document }, storageRoot: root,
-    ingest, report: event => events.push(event), ...options });
+    ingest, checkHealth: async () => true, sleep: async () => {}, report: event => events.push(event), ...options });
   return { root, rows, operations, events, document, calls, ingestArgs, service };
 }
 
@@ -297,4 +297,85 @@ test('falls back to HTTP_5XX with httpStatus when error body is malformed or cod
     assert.equal(f.rows.get(id).status, 'FAILED');
     assert.deepEqual(f.events, [{ documentId: id, code: 'HTTP_5XX', httpStatus: 503 }]);
   }
+});
+
+test('startup recovery checks AI /health up to 3 times spaced 5s; skips when unhealthy and keeps UPLOADED', async t => {
+  const f = await fixture(t, [id, second]);
+  f.document.findMany = async () => [{ id }, { id: second }];
+
+  const slept = [];
+  let healthCalls = 0;
+  const recovered = await f.service({
+    checkHealth: async () => { healthCalls++; return false; },
+    sleep: async ms => { slept.push(ms); },
+  }).recoverPendingDocuments();
+
+  assert.deepEqual(recovered, []);
+  assert.equal(healthCalls, 3);
+  assert.deepEqual(slept, [5000, 5000]);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.rows.get(id).status, 'UPLOADED');
+  assert.equal(f.rows.get(second).status, 'UPLOADED');
+  assert.deepEqual(f.events, [{ documentId: 'startup-recovery', code: 'AI_SERVICE_UNHEALTHY' }]);
+
+  // Succeeds on 2nd health check attempt
+  const slept2 = [];
+  let hc2 = 0;
+  const recovered2 = await f.service({
+    checkHealth: async () => { hc2++; return hc2 === 2; },
+    sleep: async ms => { slept2.push(ms); },
+  }).recoverPendingDocuments();
+
+  assert.equal(hc2, 2);
+  assert.deepEqual(slept2, [5000]);
+  assert.deepEqual(recovered2, [id, second]);
+});
+
+for (const [label, makeError] of [
+  ['NETWORK_ERROR', () => { throw new Error('offline'); }],
+  ['TIMEOUT', (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))],
+  ['HTTP 429', () => new Response(JSON.stringify({ error: { code: 'LLM_RATE_LIMIT' } }), { status: 429 })],
+  ['HTTP 503', () => new Response(JSON.stringify({ error: { code: 'LLM_UNAVAILABLE' } }), { status: 503 })],
+]) {
+  test(`startup recovery stops batch on ${label} and leaves unclaimed documents UPLOADED`, async t => {
+    const third = '00000000-0000-4000-8000-000000000003';
+    const f = await fixture(t, [id, second, third]);
+    f.document.findMany = async () => [{ id }, { id: second }, { id: third }];
+
+    let fetchCount = 0;
+    const client = createAIServiceClient({
+      baseUrl: 'http://example.invalid',
+      timeoutMs: 20,
+      fetch: async (url, init) => {
+        fetchCount++;
+        const body = JSON.parse(init.body);
+        if (body.thesis_id === id) return Response.json(result(id));
+        return makeError(url, init);
+      },
+    });
+
+    const recovered = await f.service({ ingest: client.ingestDocument }).recoverPendingDocuments();
+    // Chỉ trả ID thực sự phục hồi thành READY; dừng batch sau lỗi ở second -> third vẫn UPLOADED
+    assert.deepEqual(recovered, [id]);
+    assert.equal(fetchCount, 2);
+    assert.equal(f.rows.get(id).status, 'READY');
+    assert.equal(f.rows.get(second).status, 'FAILED');
+    assert.equal(f.rows.get(third).status, 'UPLOADED');
+    assert.ok(f.events.some(e => e.documentId === 'startup-recovery' && e.code === 'RECOVERY_BATCH_STOPPED'));
+  });
+}
+
+test('startup recovery returns only IDs that reached READY (skips already-claimed and local failures)', async t => {
+  const third = '00000000-0000-4000-8000-000000000003';
+  const f = await fixture(t, [id, second, third]);
+  // id -> missing PDF (local failure -> FAILED, batch continues); second -> already PROCESSING (skipped); third -> READY
+  await rm(join(f.root, 'documents', id + '.pdf'));
+  f.rows.get(second).status = 'PROCESSING';
+  f.document.findMany = async () => [{ id }, { id: second }, { id: third }];
+
+  const recovered = await f.service().recoverPendingDocuments();
+  assert.deepEqual(recovered, [third]);
+  assert.equal(f.rows.get(id).status, 'FAILED');
+  assert.equal(f.rows.get(second).status, 'PROCESSING');
+  assert.equal(f.rows.get(third).status, 'READY');
 });

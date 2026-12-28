@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
 import type { Prisma } from '@prisma/client';
-import { AIServiceError, ingestDocument, type RagContractErrorCode } from '../clients/aiServiceClient.js';
+import { AIServiceError, checkHealth as checkAiHealth, ingestDocument, type RagContractErrorCode } from '../clients/aiServiceClient.js';
 import { uploadRoot } from '../config/uploadConfig.js';
 import { prisma } from '../lib/prisma.js';
 import { isValidUuid, validatePdfSignature } from '../utils/validation.js';
@@ -9,7 +9,12 @@ import { isValidUuid, validatePdfSignature } from '../utils/validation.js';
 type IngestionDb = Pick<Prisma.TransactionClient, 'document'>;
 type FailureCode = 'INVALID_DOCUMENT' | 'FILE_UNAVAILABLE' | 'DATABASE_CLAIM_FAILED'
   | 'DATABASE_COMPLETE_FAILED' | 'DATABASE_FAILED_UPDATE' | 'DATABASE_RECOVERY_FAILED'
+  | 'AI_SERVICE_UNHEALTHY' | 'RECOVERY_BATCH_STOPPED'
   | 'PROCESSING_FAILED' | AIServiceError['code'];
+type IngestionOutcome = 'READY' | 'SKIPPED' | 'FAILED_LOCAL' | 'FAILED_TRANSIENT';
+
+const DEFAULT_HEALTH_ATTEMPTS = 3;
+const DEFAULT_HEALTH_DELAY_MS = 5_000;
 
 export interface IngestionIncident {
   documentId: string;
@@ -21,12 +26,31 @@ export interface IngestionIncident {
 interface IngestionOptions {
   db?: IngestionDb;
   ingest?: typeof ingestDocument;
+  checkHealth?: () => Promise<boolean>;
+  healthCheckAttempts?: number;
+  healthCheckDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
   storageRoot?: string;
   report?: (event: IngestionIncident) => void;
 }
 
+function isTransientRecoveryStopError(error: AIServiceError): boolean {
+  return (
+    error.code === 'NETWORK_ERROR' ||
+    error.code === 'TIMEOUT' ||
+    error.code === 'HTTP_5XX' ||
+    (error.code === 'HTTP_4XX' && error.httpStatus === 429)
+  );
+}
+
 export function createRagIngestionService({
-  db = prisma, ingest = ingestDocument, storageRoot = uploadRoot,
+  db = prisma,
+  ingest = ingestDocument,
+  checkHealth = checkAiHealth,
+  healthCheckAttempts = DEFAULT_HEALTH_ATTEMPTS,
+  healthCheckDelayMs = DEFAULT_HEALTH_DELAY_MS,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  storageRoot = uploadRoot,
   report = event => console.error('RAG ingestion', event),
 }: IngestionOptions = {}) {
   function record(
@@ -43,10 +67,10 @@ export function createRagIngestionService({
     try { report(event); } catch { /* Reporting must not interrupt processing. */ }
   }
 
-  async function processDocumentIngestion(documentId: string): Promise<void> {
+  async function runDocumentIngestion(documentId: string): Promise<IngestionOutcome> {
     if (!isValidUuid(documentId)) {
       record(documentId, 'INVALID_DOCUMENT');
-      return;
+      return 'SKIPPED';
     }
     let claimed: boolean;
     try {
@@ -56,11 +80,12 @@ export function createRagIngestionService({
       claimed = result.count === 1;
     } catch {
       record(documentId, 'DATABASE_CLAIM_FAILED');
-      return;
+      return 'SKIPPED';
     }
-    if (!claimed) return;
+    if (!claimed) return 'SKIPPED';
 
     let failure: FailureCode = 'PROCESSING_FAILED';
+    let transientFailure = false;
     try {
       const document = await db.document.findUnique({
         where: { id: documentId }, select: { filePath: true },
@@ -90,7 +115,7 @@ export function createRagIngestionService({
           domainContext: { ...result.domain_context },
         },
       });
-      if (updated.count === 1) return;
+      if (updated.count === 1) return 'READY';
 
       // Completion update affected != 1 row: always report incident and re-check status
       // so a row still stuck in PROCESSING moves to FAILED without overwriting READY/FAILED.
@@ -101,7 +126,9 @@ export function createRagIngestionService({
         const current = await db.document.findUnique({
           where: { id: documentId }, select: { status: true },
         });
-        if (!current || current.status === 'READY' || current.status === 'FAILED') return;
+        if (!current || current.status === 'READY' || current.status === 'FAILED') {
+          return 'FAILED_LOCAL';
+        }
         currentStatus = current.status;
       } catch {
         lookupFailed = true;
@@ -118,9 +145,10 @@ export function createRagIngestionService({
           record(documentId, 'DATABASE_FAILED_UPDATE');
         }
       }
-      return;
+      return 'FAILED_LOCAL';
     } catch (error) {
       if (error instanceof AIServiceError) {
+        transientFailure = isTransientRecoveryStopError(error);
         record(documentId, error.code, {
           httpStatus: error.httpStatus,
           errorCode: error.errorCode,
@@ -137,6 +165,28 @@ export function createRagIngestionService({
     } catch {
       record(documentId, 'DATABASE_FAILED_UPDATE');
     }
+    return transientFailure ? 'FAILED_TRANSIENT' : 'FAILED_LOCAL';
+  }
+
+  async function processDocumentIngestion(documentId: string): Promise<void> {
+    await runDocumentIngestion(documentId);
+  }
+
+  async function waitForAiServiceHealth(): Promise<boolean> {
+    const attempts = Math.max(1, healthCheckAttempts);
+    for (let i = 0; i < attempts; i++) {
+      let healthy = false;
+      try {
+        healthy = await checkHealth();
+      } catch {
+        healthy = false;
+      }
+      if (healthy) return true;
+      if (i + 1 < attempts) {
+        await sleep(healthCheckDelayMs);
+      }
+    }
+    return false;
   }
 
   /**
@@ -159,12 +209,25 @@ export function createRagIngestionService({
       return [];
     }
 
-    const processedIds: string[] = [];
-    for (const doc of pending) {
-      await processDocumentIngestion(doc.id);
-      processedIds.push(doc.id);
+    if (pending.length === 0) return [];
+
+    const healthy = await waitForAiServiceHealth();
+    if (!healthy) {
+      record('startup-recovery', 'AI_SERVICE_UNHEALTHY');
+      return [];
     }
-    return processedIds;
+
+    const recoveredIds: string[] = [];
+    for (const doc of pending) {
+      const outcome = await runDocumentIngestion(doc.id);
+      if (outcome === 'READY') {
+        recoveredIds.push(doc.id);
+      } else if (outcome === 'FAILED_TRANSIENT') {
+        record('startup-recovery', 'RECOVERY_BATCH_STOPPED');
+        break;
+      }
+    }
+    return recoveredIds;
   }
 
   return { processDocumentIngestion, recoverPendingDocuments };

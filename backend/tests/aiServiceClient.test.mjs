@@ -163,3 +163,22 @@ for (const thesis_id of ['invalid', '00000000-0000-0000-0000-000000000000']) {
     await assert.rejects(clientWith(async () => response(p)).ingestDocument(id, '/doc.pdf'), fails('INVALID_DOMAIN_CONTEXT'));
   });
 }
+
+test('checkHealth sends GET /health and returns true only on 200 status=ok', async () => {
+  const urls = [];
+  const okClient = clientWith(async (url, init) => {
+    urls.push({ url, method: init.method });
+    return new Response(JSON.stringify({ status: 'ok', service: 'ai-service' }), { status: 200 });
+  });
+  assert.equal(await okClient.checkHealth(100), true);
+  assert.deepEqual(urls, [{ url: 'http://example.invalid/health', method: 'GET' }]);
+
+  for (const fn of [
+    async () => new Response(JSON.stringify({ status: 'degraded' }), { status: 200 }),
+    async () => new Response('', { status: 503 }),
+    async () => { throw new Error('offline'); },
+    async (_, { signal }) => waitForAbort(signal),
+  ]) {
+    assert.equal(await clientWith(fn).checkHealth(20), false);
+  }
+});

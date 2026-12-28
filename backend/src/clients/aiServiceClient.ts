@@ -59,18 +59,23 @@ interface ClientOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_HEALTH_TIMEOUT_MS = 3_000;
 
-function endpoint(baseUrl: string | undefined): string {
+function baseEndpoint(baseUrl: string | undefined): string {
   try {
     if (!baseUrl) throw new Error();
     const url = new URL(baseUrl);
     if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password) {
       throw new Error();
     }
-    return url.toString().replace(/\/+$/, '') + '/rag/ingest';
+    return url.toString().replace(/\/+$/, '');
   } catch {
     throw new AIServiceError('CONFIGURATION_ERROR');
   }
+}
+
+function endpoint(baseUrl: string | undefined): string {
+  return baseEndpoint(baseUrl) + '/rag/ingest';
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -160,7 +165,36 @@ export function createAIServiceClient(options: ClientOptions = {}) {
       clearTimeout(timer);
     }
   }
-  return { ingestDocument };
+  async function checkHealth(timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS): Promise<boolean> {
+    let url: string;
+    try {
+      url = baseEndpoint(options.baseUrl ?? process.env.AI_SERVICE_URL) + '/health';
+    } catch {
+      return false;
+    }
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
+      return false;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await (options.fetch ?? globalThis.fetch)(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+      if (!response.ok) return false;
+      const payload: unknown = await response.json();
+      return object(payload) && payload.status === 'ok';
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { ingestDocument, checkHealth };
 }
 
-export const { ingestDocument } = createAIServiceClient();
+export const { ingestDocument, checkHealth } = createAIServiceClient();
