@@ -1,3 +1,5 @@
+import { rememberTitle } from './upload/thesisTitle'
+import { Input } from '@/components/ui/input'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { FileText, Upload, X } from 'lucide-react'
@@ -21,6 +23,18 @@ function restore() {
     return sessionStorage.getItem(currentKey)
   } catch {
     return null
+  }
+}
+
+const selectionKey = currentKey + '.selection'
+
+function restoreSelection(id: string | null) {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(selectionKey) ?? 'null')
+    if (id && item?.id === id && typeof item.title === 'string' && typeof item.file === 'string')
+      return { title: String(item.title), file: String(item.file) }
+  } catch {
+    // The document can still be retrieved without the local display metadata.
   }
 }
 
@@ -71,6 +85,8 @@ function StudentUpload() {
   }, [])
 
   const [id, setId] = useState(restore)
+  const [selection, setSelection] = useState(() => restoreSelection(id))
+  const [confirmed, setConfirmed] = useState(false)
   const [readyDoc, setReadyDoc] = useState(false)
   const [file, setFile] = useState<File>()
   const [title, setTitle] = useState('')
@@ -95,6 +111,10 @@ function StudentUpload() {
   }
 
   function remember(next: string | null) {
+    const selected = next && file ? { title: title.trim(), file: file.name + ' · ' + size(file.size) } : undefined
+    if (id) rememberTitle(id, selection?.title)
+    setSelection(selected)
+    setConfirmed(false)
     setId(next)
     setReadyDoc(false)
     setFile(undefined)
@@ -103,13 +123,15 @@ function StudentUpload() {
     try {
       if (next) sessionStorage.setItem(currentKey, next)
       else sessionStorage.removeItem(currentKey)
+      if (selected) sessionStorage.setItem(selectionKey, JSON.stringify({ id: next, ...selected }))
+      else sessionStorage.removeItem(selectionKey)
     } catch {
       setError('Không thể lưu lựa chọn trong thẻ này. Tải lại trang có thể làm mất lựa chọn.')
     }
   }
 
   async function perform(operation: 'upload' | 'start') {
-    if (locked.current) return
+    if (locked.current || (operation === 'start' && (!id || !readyDoc || !confirmed))) return
     locked.current = true
     setBusy(true)
     setError('')
@@ -122,7 +144,13 @@ function StudentUpload() {
         if (client.active()) remember(result.thesis_id)
       } else if (operation === 'start' && id) {
         const result = await client.api.createSession({ thesis_id: id })
-        if (client.active()) navigate('/defense/' + result.session_id)
+        if (client.active()) {
+          rememberTitle(id, selection?.title)
+          // Back can cancel the route transition before this form unmounts.
+          // Require fresh confirmation for any subsequent session.
+          setConfirmed(false)
+          navigate('/defense/' + result.session_id)
+        }
       }
     } catch (e) {
       if (client.active())
@@ -150,10 +178,7 @@ function StudentUpload() {
   }
 
   function handleJumpToHistory() {
-    document.getElementById('phien-gan-day')?.scrollIntoView({
-      behavior: reduced ? 'auto' : 'smooth',
-      block: 'start',
-    })
+    navigate('/history')
   }
 
   return (
@@ -188,8 +213,7 @@ function StudentUpload() {
             </div>
           </div>
           <p className="max-w-md text-sm leading-6 text-muted-foreground">
-            Tải lên bản thảo PDF để kiểm tra thông tin mẫu và bắt đầu phiên phản biện, hoặc
-            tiếp tục phiên gần đây ở cột bên phải.
+            Tải lên luận văn, kiểm tra thông tin mẫu rồi xác nhận đề tài để bắt đầu. Bạn cũng có thể tiếp tục phiên gần đây.
           </p>
         </div>
 
@@ -206,10 +230,22 @@ function StudentUpload() {
           >
             <Card
               className={cn(
-                'min-w-0 p-6 transition-colors duration-300 sm:p-8',
+                'min-w-0 p-4 transition-colors duration-300 sm:p-8',
                 highlightWorkspace && 'border-primary',
               )}
             >
+              <ol aria-label="Tiến trình chuẩn bị" className="mb-6 grid grid-cols-3 gap-2 text-xs font-medium">
+                {['Tải PDF', 'Kiểm tra', 'Xác nhận'].map((label, index) => {
+                  const current = !id ? 0 : confirmed ? 2 : 1
+                  return (
+                    <li key={label} aria-current={current === index ? 'step' : undefined}
+                      className={cn('border-t-2 pt-2.5 transition-colors', index <= current
+                        ? 'border-primary text-burgundy' : 'border-border text-muted-foreground')}>
+                      <span className="mr-2 hidden sm:inline">0{index + 1}</span>{label}
+                    </li>
+                  )
+                })}
+              </ol>
               <AnimatePresence mode="wait" initial={false}>
                 {id ? (
                   <DocumentPreview
@@ -217,6 +253,12 @@ function StudentUpload() {
                     api={client.api}
                     id={id}
                     busy={busy}
+                    selection={selection}
+                    confirmed={confirmed}
+                    onConfirm={value => {
+                      setConfirmed(value)
+                      setError('')
+                    }}
                     onStart={() => perform('start')}
                     onReplace={() => remember(null)}
                     onReadyChange={setReadyDoc}
@@ -269,7 +311,7 @@ function StudentUpload() {
                       className={cn(
                         'mt-5 flex flex-col items-center rounded-sm border border-dashed px-5 py-9 text-center transition-colors duration-200',
                         drag
-                          ? 'border-primary bg-[#FAF0F1] dark:bg-[#3A161D]'
+                          ? 'border-primary bg-primary/10'
                           : 'border-border-strong bg-background hover:border-foreground/50',
                       )}
                     >
@@ -290,7 +332,7 @@ function StudentUpload() {
                             Kéo thả tệp PDF vào đây
                           </p>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            Một tệp duy nhất · Tối đa 20 MiB
+                            Hoặc chọn một tệp từ thiết bị
                           </p>
                         </>
                       )}
@@ -305,7 +347,7 @@ function StudentUpload() {
                         </Button>
                         {file && (
                           <Button
-                            className="border border-transparent bg-transparent text-primary enabled:hover:bg-[#FAF0F1] dark:enabled:hover:bg-[#3A161D]"
+                            className="border border-transparent bg-transparent text-primary enabled:hover:bg-primary/10"
                             disabled={busy}
                             onClick={() => {
                               setFile(undefined)
@@ -326,16 +368,18 @@ function StudentUpload() {
                       >
                         Tiêu đề luận văn
                       </label>
-                      <input
+                      <Input
                         ref={titleInputRef}
                         id="thesis-title"
                         disabled={busy}
                         value={title}
                         aria-required="true"
-                        onChange={e => setTitle(e.target.value)}
+                        onChange={e => { setTitle(e.target.value); setError('') }}
                         placeholder="Ví dụ: Thiết kế hệ thống hỗ trợ tra cứu học liệu thông minh"
-                        className="mt-2 w-full rounded-sm border border-border-strong bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/75 focus:border-primary focus:outline-none disabled:bg-muted"
+                        aria-describedby="title-hint"
+                        className="mt-2"
                       />
+                      <p id="title-hint" className="mt-2 text-xs text-muted-foreground">Bắt buộc · {[...title.trim()].length} / 255 ký tự</p>
                     </div>
 
                     {busy && (
@@ -356,8 +400,8 @@ function StudentUpload() {
                       <p className="text-xs leading-5 text-muted-foreground">
                         Tệp PDF chỉ được kiểm tra cục bộ trên thiết bị này.
                       </p>
-                      <Button type="submit" disabled={!file || busy} className="px-5">
-                        <Upload size={15} aria-hidden="true" />
+                      <Button type="submit" disabled={!file} loading={busy} className="px-5">
+                        {!busy && <Upload size={15} aria-hidden="true" />}
                         <span>{busy ? 'Đang tải…' : 'Tải lên'}</span>
                       </Button>
                     </div>
@@ -366,7 +410,7 @@ function StudentUpload() {
               </AnimatePresence>
 
               {error && (
-                <p role="alert" className="mt-4 text-sm font-medium text-primary">
+                <p role="alert" className="mt-4 border-l-2 border-primary bg-background p-3 text-sm font-medium text-primary">
                   {error}
                 </p>
               )}

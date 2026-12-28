@@ -47,6 +47,11 @@
 }
 
 @theme inline {
+  --color-input: var(--adc-border-strong);
+  --color-secondary: var(--adc-muted);
+  --color-secondary-foreground: var(--adc-fg);
+  --color-destructive: var(--adc-primary);
+  --shadow-dialog: 0 20px 64px rgb(0 0 0 / 24%);
   --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   --color-background: var(--adc-bg);
   --color-foreground: var(--adc-fg);
@@ -68,6 +73,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    scroll-padding-top: 10rem;
     background-color: var(--adc-bg);
     color: var(--adc-fg);
   }
@@ -152,6 +158,11 @@ progress.editorial-progress::-moz-progress-bar {
     scroll-behavior: auto;
   }
 
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
   body,
   .editorial-link::after,
   progress.editorial-progress::-webkit-progress-value {
@@ -232,4 +243,14 @@ progress.editorial-progress::-moz-progress-bar {
   50% {
     transform: translate3d(-44px, 28px, 0) scale(1.07);
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    animation: dialog-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes dialog-enter {
+  from { opacity: 0; transform: translateY(8px); }
 }

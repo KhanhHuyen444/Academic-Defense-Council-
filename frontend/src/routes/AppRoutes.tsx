@@ -1,3 +1,4 @@
+import { HistoryPage } from '@/pages/HistoryPage'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { EditorialPage } from '@/components/motion/EditorialMotion'
 import { useRole } from '@/context/RoleContext'
@@ -32,6 +33,7 @@ export function AppRoutes() {
     <EditorialPage key={location.pathname}>
       <Routes location={location}>
         <Route path="/" element={<UploadPage />} />
+        <Route path="/history" element={<HistoryPage />} />
         <Route path="/defense/:sessionId" element={<DefensePage />} />
         <Route path="/result" element={<ResultPage />} />
         <Route path="/lecturer" element={<LecturerPage />} />

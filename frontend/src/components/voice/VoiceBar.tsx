@@ -1,3 +1,4 @@
+import { Mic } from 'lucide-react';
 import React from 'react';
 
 export interface VoiceBarProps {
@@ -20,16 +21,15 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   };
 
   return (
-    <div className="flex items-center gap-2">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={handleMockSpeak}
-        title={latestAiText ? 'VoiceBar stub - chờ tích hợp Web Speech API' : 'Bật micro'}
-        className="px-3 py-2 text-sm border border-border-strong rounded-sm bg-card text-foreground hover:bg-muted disabled:opacity-50"
-      >
-        Mic (V1 Stub)
-      </button>
-    </div>
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={handleMockSpeak}
+      aria-label="Mic mô phỏng"
+      title={latestAiText ? 'Mic mô phỏng · Thêm lời nói mẫu vào bản nháp' : 'Mic mô phỏng'}
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-burgundy transition-colors enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Mic aria-hidden="true" size={20} strokeWidth={1.8} />
+    </button>
   );
 };
