@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { AIServiceError, createAIServiceClient } from '../dist/clients/aiServiceClient.js';
+
+const id = '00000000-0000-4000-8000-000000000001';
+const other = '00000000-0000-4000-8000-000000000002';
+const context = () => ({ thesis_id: id, field: 'Hệ thống', topic: 'Khóa luận',
+  technologies: ['Python'], methodology: 'Thực nghiệm', key_objectives: ['Đánh giá'], summary: 'Tiếng Việt.' });
+const payload = () => ({ thesis_id: id, status: 'READY', total_pages: 2, total_chunks: 3, domain_context: context() });
+const response = value => new Response(JSON.stringify(value), { status: 200 });
+const fails = code => error => error instanceof AIServiceError && error.code === code;
+
+function clientWith(fetch, options = {}) {
+  return createAIServiceClient({ baseUrl: 'http://example.invalid/', timeoutMs: 500, fetch, ...options });
+}
+
+test('sends one JSON POST to the normalized endpoint and returns validated data', async () => {
+  const calls = [];
+  const client = clientWith(async (...args) => { calls.push(args); return response(payload()); });
+  assert.deepEqual(await client.ingestDocument(id, '/shared/doc.pdf'), payload());
+  assert.equal(calls.length, 1);
+  const [url, init] = calls[0];
+  assert.equal(url, 'http://example.invalid/rag/ingest');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.headers['Content-Type'], 'application/json');
+  assert.equal(init.redirect, 'manual');
+  assert.deepEqual(JSON.parse(init.body), { thesis_id: id, file_path: '/shared/doc.pdf' });
+});
+
+test('missing and invalid configuration fail before fetching', async () => {
+  const previous = process.env.AI_SERVICE_URL;
+  delete process.env.AI_SERVICE_URL;
+  let calls = 0;
+  const fetch = async () => { calls++; return response(payload()); };
+  try {
+    for (const baseUrl of [undefined, '', 'not a URL', 'file:///tmp/test']) {
+      await assert.rejects(createAIServiceClient({ baseUrl, fetch }).ingestDocument(id, '/doc.pdf'), fails('CONFIGURATION_ERROR'));
+    }
+    assert.equal(calls, 0);
+  } finally {
+    if (previous === undefined) delete process.env.AI_SERVICE_URL;
+    else process.env.AI_SERVICE_URL = previous;
+  }
+});
+
+test('network error and redirects do not retry', async () => {
+  for (const [result, code] of [[() => { throw new Error('offline'); }, 'NETWORK_ERROR'],
+    [() => new Response(null, { status: 307, headers: { Location: '/elsewhere' } }), 'HTTP_ERROR']]) {
+    let calls = 0;
+    const client = clientWith(async () => { calls++; return result(); });
+    await assert.rejects(client.ingestDocument(id, '/doc.pdf'), fails(code));
+    assert.equal(calls, 1);
+  }
+});
+
+for (const status of [400, 404, 422, 500, 503]) {
+  test(`HTTP ${status} is classified without retry`, async () => {
+    let calls = 0;
+    const client = clientWith(async () => { calls++; return new Response('', { status }); });
+    await assert.rejects(client.ingestDocument(id, '/doc.pdf'), error =>
+      error.code === (status < 500 ? 'HTTP_4XX' : 'HTTP_5XX') && error.httpStatus === status);
+    assert.equal(calls, 1);
+  });
+}
+
+function waitForAbort(signal) {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+for (const phase of ['headers', 'body']) {
+  test(`timeout covers ${phase}`, async () => {
+    let calls = 0;
+    const client = clientWith(async (_, { signal }) => {
+      calls++;
+      if (phase === 'headers') return waitForAbort(signal);
+      return { ok: true, json: () => waitForAbort(signal) };
+    }, { timeoutMs: 20 });
+    await assert.rejects(client.ingestDocument(id, '/doc.pdf'), fails('TIMEOUT'));
+    assert.equal(calls, 1);
+  });
+}
+
+test('invalid JSON is classified', async () => {
+  await assert.rejects(clientWith(async () => new Response('{')).ingestDocument(id, '/doc.pdf'), fails('INVALID_JSON'));
+});
+
+for (const [name, mutate, code] of [
+  ['null', () => null, 'INVALID_RESPONSE'],
+  ['status', p => ({ ...p, status: 'PROCESSING' }), 'INVALID_RESPONSE'],
+  ['id mismatch', p => ({ ...p, thesis_id: other }), 'THESIS_ID_MISMATCH'],
+  ['context id mismatch', p => ({ ...p, domain_context: { ...p.domain_context, thesis_id: other } }), 'THESIS_ID_MISMATCH'],
+  ...[-1, 0, 1.5, '2', 2147483648].map(v => [`pages ${v}`, p => ({ ...p, total_pages: v }), 'INVALID_RESPONSE']),
+  ...[-1, 0, 1.5, '2'].map(v => [`chunks ${v}`, p => ({ ...p, total_chunks: v }), 'INVALID_RESPONSE']),
+  ['null context', p => ({ ...p, domain_context: null }), 'INVALID_DOMAIN_CONTEXT'],
+  ['missing context', p => { delete p.domain_context; return p; }, 'INVALID_DOMAIN_CONTEXT'],
+]) {
+  test(`rejects ${name}`, async () => {
+    await assert.rejects(clientWith(async () => response(mutate(payload()))).ingestDocument(id, '/doc.pdf'), fails(code));
+  });
+}
+
+for (const key of Object.keys(context())) {
+  for (const kind of ['missing', 'null', 'wrong type']) {
+    test(`context ${key}: ${kind}`, async () => {
+      const p = payload();
+      if (kind === 'missing') delete p.domain_context[key];
+      else p.domain_context[key] = kind === 'null' ? null : 123;
+      await assert.rejects(clientWith(async () => response(p)).ingestDocument(id, '/doc.pdf'), fails('INVALID_DOMAIN_CONTEXT'));
+    });
+  }
+}
+
+for (const key of ['technologies', 'key_objectives']) {
+  test(`rejects non-string entries in ${key}`, async () => {
+    const p = payload(); p.domain_context[key] = ['valid', 1];
+    await assert.rejects(clientWith(async () => response(p)).ingestDocument(id, '/doc.pdf'), fails('INVALID_DOMAIN_CONTEXT'));
+  });
+}
+test('accepts empty strings and arrays and preserves Unicode', async () => {
+  const p = payload();
+  Object.assign(p.domain_context, { field: '', topic: 'Đề tài tiếng Việt', technologies: [], methodology: '', key_objectives: [], summary: '' });
+  assert.deepEqual((await clientWith(async () => response(p)).ingestDocument(id, '/doc.pdf')).domain_context, p.domain_context);
+});
+
+for (const thesis_id of ['invalid', '00000000-0000-0000-0000-000000000000']) {
+  test(`rejects invalid context UUID ${thesis_id}`, async () => {
+    const p = payload();
+    p.domain_context.thesis_id = thesis_id;
+    await assert.rejects(clientWith(async () => response(p)).ingestDocument(id, '/doc.pdf'), fails('INVALID_DOMAIN_CONTEXT'));
+  });
+}
