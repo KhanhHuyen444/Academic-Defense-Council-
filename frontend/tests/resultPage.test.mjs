@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { URL } from 'node:url'
+import { env } from 'node:process'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+
+const doc = await readFile(new URL('../../docs/API_CONTRACT.md', import.meta.url), 'utf8')
+const section = doc.slice(doc.indexOf('### 4.5.'), doc.indexOf('## 5.'))
+const ai = JSON.parse(section.slice(section.indexOf('{', section.indexOf('**Response')), section.lastIndexOf('}') + 1))
+ai.session_id = 'aaaaaaaa-0000-4000-8000-000000000007'
+
+test('Student result · Chrome', async t => {
+  const vite = await createServer({ cacheDir: 'node_modules/.vite-result-test', server: { host: '127.0.0.1', port: 0 } })
+  t.after(() => vite.close())
+  await vite.listen()
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+  const context = await browser.newContext({ reducedMotion: 'reduce' })
+  context.setDefaultTimeout(15000)
+  const page = await context.newPage()
+  const base = vite.resolvedUrls.local[0]
+  const url = base + 'result'
+  const id = 'd0000001-0000-4000-8000-000000000001'
+  const query = '?sessionId=' + id
+  const main = page.locator('main')
+  const select = main.getByRole('combobox')
+  const pending = main.getByText('CHỜ GIẢNG VIÊN DUYỆT')
+  const needs = main.getByText('CẦN XEM LẠI')
+  async function safe() {
+    assert.equal(await main.locator('textarea,input,button,[contenteditable]').count(), 0)
+    assert.doesNotMatch(await main.textContent(), /Nội bộ|Nháp riêng|đánh giá độc lập của giảng viên/i)
+  }
+  async function fit(state) {
+    for (const width of [1440, 1280, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      for (const theme of ['light', 'dark']) {
+        const toggle = page.getByRole('button', { name: theme === 'dark' ? 'Chuyển sang nền tối' : 'Chuyển sang nền sáng' })
+        if (await toggle.count()) await toggle.first().click()
+        if (state === 'approved' || state === 'reload') await page.evaluate(mode => {
+          globalThis.document.documentElement.classList.toggle('dark', mode === 'dark')
+          globalThis.document.documentElement.dataset.theme = mode
+        }, theme)
+        assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
+        await page.evaluate(() => globalThis.document.fonts.ready.then(() => true))
+        assert.deepEqual(await page.locator('html,main,article,section,dl').evaluateAll(nodes =>
+          nodes.filter(n => n.scrollWidth > n.clientWidth).map(n => n.tagName)), [], state + width)
+        if (env.RESULT_SHOTS && [320,390,1440].includes(width))
+          await page.screenshot({ fullPage: true, path: env.RESULT_SHOTS + '/' + state + '-' + theme + '-' + width + '.png' })
+      }
+    }
+  }
+  await t.test('Latest, explicit and long session, keyboard, reload and missing AI', async () => {
+    await page.goto(url)
+    await needs.waitFor()
+    await main.getByRole('heading', { name: 'Kết quả phản biện' }).waitFor()
+    await fit('review')
+    await select.focus()
+    await select.press('ArrowDown')
+    await main.getByText(/Thiết kế hệ thống/).waitFor()
+    await fit('long')
+    await select.selectOption(id)
+    await page.reload()
+    await pending.waitFor()
+    assert.equal(page.url(), url + query)
+    assert.equal(await main.getByText('Chưa có dữ liệu').count(), 4)
+    assert.doesNotMatch(await main.textContent(), /ĐÃ DUYỆT|Kết quả sau xác nhận/)
+    await safe()
+    await fit('pending')
+  })
+  await t.test('Lecturer edits across tabs, Navbar and role change', async () => {
+    await page.goto(url + query)
+    await pending.waitFor()
+    const desk = await context.newPage()
+    await desk.goto(url)
+    await desk.getByRole('button', { name: 'Giảng viên', exact: true }).first().click()
+    await desk.waitForURL(base + 'lecturer')
+    await desk.goto(base + 'lecturer' + query)
+    const click = name => desk.getByRole('button', { name, exact: true }).click()
+    await desk.getByLabel('Nhận xét dành cho sinh viên').fill('Nháp riêng')
+    await click('Lưu nhận xét')
+    await click('Yêu cầu xem lại')
+    await desk.getByLabel('Lý do yêu cầu xem lại').fill('Nội bộ')
+    await click('Xác nhận yêu cầu')
+    await needs.waitFor()
+    await safe()
+    await desk.getByRole('link', { name: 'Kết quả', exact: true }).first().click()
+    await desk.getByRole('combobox').selectOption(id)
+    await desk.getByText('CẦN XEM LẠI', { exact: true }).waitFor()
+    await desk.goto(base + 'lecturer' + query)
+    await click('Mở lại xử lý')
+    await pending.waitFor()
+    await safe()
+    await desk.close()
+  })
+  await t.test('Invalid URL and unreadable records fail closed', async () => {
+    await page.goto(url + '?sessionId=bad')
+    await main.getByText(/Không tìm thấy phiên/).waitFor()
+    await page.evaluate(key => globalThis.localStorage.setItem(key, '{'), 'adc.demo.review.v1.record.' + id)
+    await page.goto(url + query)
+    await main.getByText(/không hợp lệ/).waitFor()
+    await select.selectOption({ index: 1 })
+    await needs.waitFor()
+    await page.evaluate(() => { globalThis.Storage.prototype.getItem = () => { throw new Error() } })
+    await select.selectOption(id)
+    await main.getByText(/Không thể đọc bộ nhớ/).waitFor()
+  })
+  async function preview(role, sample = ai) {
+    await page.goto(url)
+    await select.waitFor()
+    await page.evaluate(async args => (await import('/tests/resultPreview.mjs')).preview(...args), [sample, role])
+  }
+  await t.test('Empty catalogue and lecturer embargo with public AI', async () => {
+    await preview('STUDENT', null)
+    await main.getByText('Chưa có phiên phản biện.').waitFor()
+    await preview('LECTURER')
+    await main.getByText(/sau khi bạn hoàn thành/).waitFor()
+    assert.ok(!(await main.textContent()).includes(ai.overall_feedback))
+  })
+  await t.test('Isolated approval publishes official result only, including after reload', async () => {
+    await preview('STUDENT')
+    await main.getByText(ai.dimensions.D5.rationale).waitFor()
+    assert.equal(await main.getByText('Chưa có diễn giải', { exact: true }).count(), 4)
+    assert.equal(await main.getByText('Chưa có dữ liệu', { exact: true }).count(), 4)
+    assert.ok(!(await main.textContent()).includes(ai.overall_feedback))
+    assert.equal(await main.getByText('ĐÃ DUYỆT').count(), 0)
+    await page.evaluate(() => globalThis.approvePreview())
+    for (const state of ['approved', 'reload']) {
+      if (state === 'reload') {
+        await page.reload()
+        await preview('STUDENT')
+      }
+      await main.getByText('Nhận xét đã công bố.').waitFor()
+      assert.equal(await main.getByText('ĐÃ DUYỆT').count(), 2)
+      await main.getByText('Giảng viên DEMO').waitFor()
+      await safe()
+      await fit(state)
+    }
+  })
+})
