@@ -5,6 +5,7 @@ import type { AuthUser } from '../middleware/authMiddleware.js';
 import { claimTemporaryFile, type ValidatedUpload } from '../types/document.js';
 import { isValidUuid, validatePdfName, validateTitle } from '../utils/validation.js';
 import { createFileStorage, StorageError, type StoredFile } from './fileStorageService.js';
+import { createRagIngestionService } from './ragIngestionService.js';
 
 type Code = 'INVALID_UUID' | 'INVALID_USER' | 'NOT_AUTHORIZED' | 'DOCUMENT_NOT_FOUND'
   | 'DOCUMENT_EXISTS' | 'STORAGE_FAILURE' | 'PUBLISHED_CLEANUP_FAILED'
@@ -27,6 +28,7 @@ type Dependencies = {
   db?: Pick<Prisma.TransactionClient, 'user' | 'document'>;
   storage?: ReturnType<typeof createFileStorage>;
   report?: (event: Incident) => void;
+  startIngestion?: (documentId: string) => Promise<void>;
 };
 
 // Internal projection only. HTTP response fields and lecturer access await agreement.
@@ -44,6 +46,7 @@ function rejectedWrite(error: unknown) {
 export function createDocumentService({
   db = prisma, storage = createFileStorage(),
   report = event => console.error('Document reconciliation required', event),
+  startIngestion = db === prisma ? createRagIngestionService().processDocumentIngestion : undefined,
 }: Dependencies = {}) {
   function record(event: Incident) {
     try { report(event); } catch { console.error('Document reconciliation required', event); }
@@ -61,7 +64,7 @@ export function createDocumentService({
     return row.id;
   }
 
-  async function create(upload: ValidatedUpload, user: AuthUser | undefined): Promise<CreateResult> {
+  async function createStored(upload: ValidatedUpload, user: AuthUser | undefined): Promise<CreateResult> {
     // Take responsibility synchronously, before a response close can race the first await.
     const release = upload[claimTemporaryFile]?.();
     const id = randomUUID();
@@ -133,6 +136,16 @@ export function createDocumentService({
       record({ thesisId: id, reason: 'UNKNOWN_COMMIT' });
       throw new DocumentError('UNKNOWN_COMMIT');
     }
+  }
+
+  async function create(upload: ValidatedUpload, user: AuthUser | undefined): Promise<CreateResult> {
+    const result = await createStored(upload, user);
+    if (result.status === 'UPLOADED' && startIngestion) {
+      void Promise.resolve().then(() => startIngestion(result.id)).catch(() => {
+        console.error('RAG ingestion scheduling failed', { documentId: result.id, code: 'PROCESSING_FAILED' });
+      });
+    }
+    return result;
   }
 
   async function getStatus(thesisId: string, user: AuthUser | undefined): Promise<StatusResult> {
