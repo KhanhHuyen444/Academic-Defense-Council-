@@ -2,11 +2,14 @@ import { ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { HeroFadeUp } from '@/components/motion/EditorialMotion'
 
+const defaultAcademyClass =
+  'absolute bottom-0 right-0 w-[45%] max-w-44 text-burgundy opacity-75 [mask-image:linear-gradient(to_right,transparent,black_23%,black_82%,transparent)] sm:w-[48%] sm:max-w-[540px] dark:opacity-60'
+
 // Architectural vignette drawn in the page's ink and paper colours.
-function Academy() {
+export function Academy({ className = defaultAcademyClass }: { className?: string }) {
   return <svg aria-hidden="true" viewBox="0 0 600 184" fill="none" stroke="currentColor"
     strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round"
-    className="absolute bottom-0 right-0 w-[45%] max-w-44 text-burgundy opacity-75 [mask-image:linear-gradient(to_right,transparent,black_23%,black_82%,transparent)] sm:w-[48%] sm:max-w-[540px] dark:opacity-60">
+    className={className}>
     <defs>
       <pattern id="academy-shade" patternUnits="userSpaceOnUse" width="4" height="4">
         <path d="M0 4 4 0" strokeWidth=".7"/>

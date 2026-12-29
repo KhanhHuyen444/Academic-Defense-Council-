@@ -9,6 +9,7 @@ import { displayText, formatDate } from '@/features/review/components/ReviewFold
 import { AIAssessment } from '@/features/review/components/AIAssessment'
 import { FinalAssessment } from '@/features/review/components/FinalAssessment'
 import styles from '@/features/review/review.module.css'
+import { HeroAmbientMesh } from './home/HeroAmbientMesh'
 import { StudentResultPage } from './StudentResultPage'
 
 const fixtures = reviewCatalogue().sort((a, b) => b.ended_at.localeCompare(a.ended_at))
@@ -36,7 +37,7 @@ function ResultSheet({ result, lecturer }: { result: StudentReviewResult; lectur
   return <article aria-labelledby="result-title">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-xs font-semibold tracking-wider text-burgundy">
-        {isDemo ? 'PHIẾU KẾT QUẢ · DEMO HITL' : 'PHIẾU KẾT QUẢ · DEMO'}
+        {isDemo ? 'PHIẾU KẾT QUẢ · Thực hành duyệt' : 'PHIẾU KẾT QUẢ · DEMO'}
       </p>
       <span role="status" className={styles.status} data-status={status}>{labels[status]}</span>
     </div>
@@ -81,10 +82,15 @@ export function ReviewResultPage({ store = catalogue }: { store?: ReturnType<typ
       ? 'Không thể đọc bộ nhớ trình duyệt. Vui lòng kiểm tra quyền lưu trữ.'
       : 'Dữ liệu phiên đã lưu không hợp lệ. Vui lòng kiểm tra lại hồ sơ.'
   }
-  return <div className="mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere]">
+  return <div className="relative isolate mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere]">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[36rem] overflow-hidden">
+      <HeroAmbientMesh />
+    </div>
     <header className="mb-7 flex flex-wrap items-end justify-between gap-5">
       <div>
-        <p className="text-[11px] font-bold tracking-[0.15em] text-primary">HỘI ĐỒNG PHẢN BIỆN</p>
+        <p className="flex items-center gap-3 text-[11px] font-bold tracking-[0.15em] text-primary">
+          <span className="h-px w-8 bg-primary" />HỘI ĐỒNG PHẢN BIỆN<span className="h-px w-8 bg-primary" />
+        </p>
         <h1 className="mt-2 text-[28px] leading-snug font-bold tracking-tight sm:text-[32px]">Kết quả phản biện</h1>
         <p className="mt-2 text-[15px] leading-6 text-muted-foreground">Theo dõi đánh giá và kết quả phiên phản biện của bạn.</p>
       </div>
@@ -119,7 +125,7 @@ function ReviewPicker({ sessions, value, sourceSessionId }: {
       }}>
       {!value && <option value="" disabled>Chọn hồ sơ mẫu</option>}
       {sessions.map(s => <option key={s.session_id} value={s.session_id}>
-        {displayText(s.student.name)}{isInteractiveDemo(s.session_id) ? ' · DEMO HITL' : ''} · {new Date(s.ended_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+        {displayText(s.student.name)}{isInteractiveDemo(s.session_id) ? ' · Thực hành duyệt' : ''} · {new Date(s.ended_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
       </option>)}
     </select>
   </label>

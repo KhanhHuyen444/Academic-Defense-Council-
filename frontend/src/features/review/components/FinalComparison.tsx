@@ -25,10 +25,10 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
         return <div key={code}>
           <div className={styles.compareLine}>
             <strong>{code}</strong>
-            <span>Độc lập <b>{independent.dimensions[code].score}</b></span>
-            <span>AI <b>{ai.dimensions[code].score}</b></span>
+            <span>Độc lập <b className="editorial-numeric">{independent.dimensions[code].score}</b></span>
+            <span>AI <b className="editorial-numeric">{ai.dimensions[code].score}</b></span>
             <label>Mức cuối dự kiến <span className="sr-only">{code}</span>
-              <select value={row.score ?? ''} onChange={e => patch({
+              <select className="editorial-numeric" value={row.score ?? ''} onChange={e => patch({
                 score: scoreOptions.find(score => String(score) === e.target.value) ?? null,
               })}>
                 <option value="">Chọn mức</option>
@@ -36,7 +36,7 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
               </select>
             </label>
           </div>
-          {differed && <p className={styles.diffTag}>Đã hiệu chỉnh so với AI — cần ghi lý do hiệu chỉnh bên dưới.</p>}
+          {differed && <p className={styles.diffTag}>Đã hiệu chỉnh so với AI - cần ghi lý do hiệu chỉnh bên dưới.</p>}
           <details>
             <summary>Diễn giải và dẫn chứng {code}</summary>
             <label>Diễn giải {code}
@@ -44,7 +44,7 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
             </label>
             <fieldset className={styles.evidence}>
               <legend>Lượt dẫn chứng {code}</legend>
-              {indices.map(index => <label key={index}>
+              {indices.map(index => <label key={index} className="editorial-numeric">
                 <input type="checkbox" checked={row.evidence_turns.includes(index)}
                   onChange={e => patch({ evidence_turns: e.target.checked ?
                     [...row.evidence_turns, index].sort((a, b) => a - b) : row.evidence_turns.filter(i => i !== index) })} />

@@ -11,6 +11,8 @@ import { SessionTranscript } from '@/features/review/components/SessionTranscrip
 import { IndependentAssessment } from '@/features/review/components/IndependentAssessment'
 import { LecturerFeedback } from '@/features/review/components/LecturerFeedback'
 import { useRole } from '@/context/RoleContext'
+import { Academy } from './HistoryMasthead'
+import { HeroAmbientMesh } from './home/HeroAmbientMesh'
 import { ReviewFolderList, StatusLabel, displayText, formatDate } from '@/features/review/components/ReviewFolderList'
 import styles from '@/features/review/review.module.css'
 
@@ -79,8 +81,12 @@ export function LecturerPage() {
   const { role } = useRole()
   if (role !== 'LECTURER') return (
     <section className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-semibold">Không gian giảng viên</h1>
-      <p className="mt-3">Hãy chọn vai trò Giảng viên trên thanh điều hướng để mở hồ sơ đánh giá mẫu.</p>
+      <Card className="border-t-2 border-t-primary p-6 sm:p-8">
+        <h1 className="text-2xl font-semibold">Không gian giảng viên</h1>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
+          Hãy chọn vai trò Giảng viên trên thanh điều hướng để mở hồ sơ đánh giá mẫu.
+        </p>
+      </Card>
     </section>
   )
   return <LecturerDesk />
@@ -140,18 +146,24 @@ function LecturerDesk() {
   }
 
   return (
-    <div className="min-w-0 [overflow-wrap:anywhere]">
+    <div className="relative isolate min-w-0 [overflow-wrap:anywhere]">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[36rem] overflow-hidden">
+        <HeroAmbientMesh />
+      </div>
       <div hidden={detail}>
-        <header className="border-b border-border pb-6">
-          <p className="flex items-center gap-3 text-[11px] font-bold tracking-[0.15em] text-primary">
-            <span className="h-px w-8 bg-primary" />HỘI ĐỒNG PHẢN BIỆN
-          </p>
-          <h1 ref={!detail ? heading : undefined} tabIndex={-1} className="mt-2 text-[28px] leading-snug font-bold tracking-tight text-balance outline-none sm:text-[32px]">
-            Không gian giảng viên
-          </h1>
-          <p className="mt-2 text-[15px] leading-6 text-muted-foreground">
-            Duyệt biên bản phản biện và xác nhận kết quả đánh giá của sinh viên.
-          </p>
+        <header className="relative isolate pb-3 sm:pb-4">
+          <div className="relative z-10 sm:max-w-[62%]">
+            <p className="flex items-center gap-3 text-[11px] font-bold tracking-[0.15em] text-primary">
+              <span className="h-px w-8 bg-primary" />HỘI ĐỒNG PHẢN BIỆN<span className="h-px w-8 bg-primary" />
+            </p>
+            <h1 ref={!detail ? heading : undefined} tabIndex={-1} className="mt-1.5 text-[26px] leading-snug font-bold tracking-tight text-balance outline-none sm:text-[32px]">
+              Không gian giảng viên
+            </h1>
+            <p className="mt-1.5 max-w-[58ch] text-[15px] leading-6 text-muted-foreground">
+              Duyệt biên bản phản biện và xác nhận kết quả đánh giá của sinh viên.
+            </p>
+          </div>
+          <Academy className="pointer-events-none hidden sm:block absolute bottom-0 right-0 w-[44%] max-w-[440px] text-burgundy opacity-70 [mask-image:linear-gradient(to_right,transparent,black_22%,black_84%,transparent)] dark:opacity-55" />
         </header>
         <ReviewFolderList rows={rows ?? []} onOpen={id => { opened.current = { id, scroll: window.scrollY } }} />
       </div>
@@ -169,10 +181,10 @@ function LecturerDesk() {
             }}>
             <ArrowLeft size={16} aria-hidden /> Quay lại danh sách
           </Link>
-          <Card className="mt-5 border-t-2 border-t-primary p-5 sm:p-10">
+          <Card className="mt-5 border-t-2 border-t-primary p-5 shadow-elevated sm:p-10">
             {session && <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs font-semibold tracking-wider text-burgundy">
-                {isDemo ? 'BIÊN BẢN PHẢN BIỆN · DEMO HITL' : 'BIÊN BẢN PHẢN BIỆN · DEMO'}
+                {isDemo ? 'BIÊN BẢN PHẢN BIỆN · Thực hành duyệt' : 'BIÊN BẢN PHẢN BIỆN · DEMO'}
               </p>
               <StatusLabel status={session.review.review_status} />
             </div>}
@@ -185,8 +197,8 @@ function LecturerDesk() {
             </h1>
             {session && <dl className="mt-6 flex flex-wrap gap-x-12 gap-y-5 border-t pt-6 text-[15px] [&_dt]:mb-1 [&_dt]:text-sm [&_dt]:text-muted-foreground">
               <div><dt>Sinh viên</dt><dd>{displayText(session.student.name)}</dd></div>
-              <div><dt>Thời gian phản biện</dt><dd><time dateTime={session.started_at}>{formatDate(session.started_at)}</time></dd></div>
-              <div><dt>Số lượt phản biện</dt><dd>{session.turns.length}</dd></div>
+              <div><dt>Thời gian phản biện</dt><dd><time className="editorial-numeric" dateTime={session.started_at}>{formatDate(session.started_at)}</time></dd></div>
+              <div><dt>Số lượt phản biện</dt><dd className="editorial-numeric">{session.turns.length}</dd></div>
             </dl>}
             {session && <SessionTranscript key={session.session_id} turns={session.turns} />}
             {session && (

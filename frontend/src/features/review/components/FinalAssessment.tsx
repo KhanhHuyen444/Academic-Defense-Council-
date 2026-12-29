@@ -19,8 +19,8 @@ export function FinalAssessment({ published, showComment = true, animateStamp = 
         <div>
           <h2 tabIndex={-1}>Kết quả sau xác nhận</h2>
           <p>Giảng viên xác nhận · <strong>{published.lecturer_name}</strong></p>
-          <time dateTime={published.approved_at}>{formatDate(published.approved_at)}</time>
-          {isDemo && <p className={styles.demoCaption}>Kết quả trình diễn · Dữ liệu mẫu DEMO HITL</p>}
+          <time className="editorial-numeric" dateTime={published.approved_at}>{formatDate(published.approved_at)}</time>
+          {isDemo && <p className={styles.demoCaption}>Kết quả trình diễn · Dữ liệu mẫu Thực hành duyệt</p>}
         </div>
         <ApprovalStamp animate={animateStamp} />
       </div>

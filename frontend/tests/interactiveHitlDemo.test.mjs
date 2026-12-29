@@ -84,7 +84,7 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   // Balanced 2x2 grid on desktop.
   await page.setViewportSize({ width: 1440, height: 900 })
   assert.equal(await folders.evaluateAll(links => new Set(links.map(el => el.offsetLeft)).size), 2)
-  await main.getByText('DEMO HITL', { exact: true }).waitFor()
+  await main.getByText('Thực hành duyệt', { exact: true }).waitFor()
   await checkLayoutAndShot('01-desk-4-folders')
 
   // Save a private draft on a regular session to verify reset never affects it.
@@ -100,9 +100,9 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   await folders.first().waitFor()
 
   // 03. Open DEMO HITL session.
-  await folders.filter({ hasText: 'DEMO HITL' }).click()
+  await folders.filter({ hasText: 'Thực hành duyệt' }).click()
   await page.waitForURL(base + 'lecturer?sessionId=' + demoId)
-  await main.getByText('Phiên thực hành — Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.').waitFor()
+  await main.getByText('Phiên thực hành - Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.').waitFor()
   // 04. Verify AI assessment is hidden before lock and independent scores are blank.
   assert.equal(await aiPanel.locator('dl, h3').count(), 0)
   assert.equal(await independentPanel.locator('input[type=radio]:checked').count(), 0)
@@ -163,7 +163,7 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   // 13. Verify red stamp ĐÃ DUYỆT and success banner.
   await main.getByText('Đã xác nhận kết quả thành công.').waitFor()
   await main.getByText('ĐÃ DUYỆT', { exact: true }).waitFor()
-  await main.getByText('Kết quả trình diễn · Dữ liệu mẫu DEMO HITL').waitFor()
+  await main.getByText('Kết quả trình diễn · Dữ liệu mẫu Thực hành duyệt').waitFor()
   // 14. Verify all editing is locked (only the compact reset button and transcript toggles remain visible in detail view).
   assert.equal(await main.locator('input:visible, textarea:visible, select:visible').count(), 0)
   assert.equal(await main.locator('button:visible', { hasText: 'Lưu đánh giá' }).count(), 0)
@@ -179,11 +179,11 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   await main.getByText(comment.split('\n')[0]).waitFor()
   assert.equal(await main.getByText('Đã xác nhận kết quả thành công.').count(), 0)
 
-  // Check Lecturer desk list updated to Đã duyệt (1).
+  // Check Lecturer desk list updated to Đã duyệt 1.
   await page.getByText('Quay lại danh sách').click()
-  await page.getByText('Đã duyệt (1)', { exact: true }).waitFor()
-  await page.getByText('Chờ duyệt (2)', { exact: true }).waitFor()
-  await folders.filter({ hasText: 'DEMO HITL' }).click()
+  await page.getByText('Đã duyệt 1', { exact: true }).waitFor()
+  await page.getByText('Chờ duyệt 2', { exact: true }).waitFor()
+  await folders.filter({ hasText: 'Thực hành duyệt' }).click()
   await main.getByText('ĐÃ DUYỆT', { exact: true }).waitFor()
 
   // 16 & 17. Click "Xem kết quả sinh viên", then switch to Student role and open ResultPage for the demo session.
@@ -199,7 +199,7 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   await main.getByText('ĐÃ DUYỆT', { exact: true }).first().waitFor()
   await main.getByText(comment.split('\n')[0]).waitFor()
   await main.getByText('TS. Nguyễn Văn Mẫu (DEMO)').waitFor()
-  await main.getByText('Phiên thực hành — Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.').waitFor()
+  await main.getByText('Phiên thực hành - Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.').waitFor()
   assert.ok(!(await main.textContent()).includes(overrideReason))
   assert.ok(!(await main.textContent()).includes('Đánh giá độc lập trước khi xem AI.'))
   assert.equal(await main.locator('button, input, textarea').count(), 0)
@@ -234,7 +234,7 @@ test('Interactive HITL demo · full UI E2E in Chrome', async t => {
   const regularRecord = await page.evaluate(k => JSON.parse(globalThis.localStorage.getItem(k)), regularKey)
   assert.equal(regularRecord.record.draft.comment, 'Ghi chú phiên thường')
   await page.getByText('Quay lại danh sách').click()
-  await page.getByText('Tất cả (4)', { exact: true }).waitFor()
-  await page.getByText('Chờ duyệt (3)', { exact: true }).waitFor()
-  await page.getByText('Đã duyệt (0)', { exact: true }).waitFor()
+  await page.getByText('Tất cả 4', { exact: true }).waitFor()
+  await page.getByText('Chờ duyệt 3', { exact: true }).waitFor()
+  await page.getByText('Đã duyệt 0', { exact: true }).waitFor()
 })

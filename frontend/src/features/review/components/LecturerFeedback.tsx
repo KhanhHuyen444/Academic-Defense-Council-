@@ -111,12 +111,16 @@ export function LecturerFeedback({ session, store, isDemo = false, postApproveAc
 
   return <div ref={root} className={styles.feedback}>
     <section aria-labelledby="feedback-title">
+      <p className={styles.stepLabel}>Bước 3 · Đối chiếu AI &amp; Công bố nhận xét</p>
       <h2 id="feedback-title" tabIndex={-1}>Nhận xét của giảng viên</h2>
-      <p>Bản nháp chỉ dành cho giảng viên. Nội dung được công bố khi bạn xác nhận kết quả.</p>
+      <p>Nội dung ô <strong>Nhận xét dành cho sinh viên</strong> là nhận xét chính thức sẽ được công bố tới sinh viên sau khi bạn bấm <strong>Xác nhận kết quả</strong> (trước đó chỉ lưu bản nháp nội bộ).</p>
       <label className={styles.editor}>Nhận xét dành cho sinh viên
-        <textarea rows={4} placeholder="Nhập nhận xét chính thức gửi tới sinh viên..."
+        <textarea rows={4} aria-describedby="student-feedback-hint" placeholder="Nhập nhận xét chính thức gửi tới sinh viên..."
           value={draft.comment} onChange={e => update({ comment: e.target.value })} />
       </label>
+      <p id="student-feedback-hint" className={styles.fieldHint}>
+        Sẽ hiển thị công khai trong phiếu kết quả của sinh viên sau khi xác nhận kết quả.
+      </p>
       <div className={styles.actions}>
         <span role="status">{state}</span>
         <Button className={styles.secondary} onClick={() => write({ type: 'draft', draft })}>Lưu nhận xét</Button>
