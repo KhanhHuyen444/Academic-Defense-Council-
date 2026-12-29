@@ -22,6 +22,43 @@
   --adc-mesh-ivory: rgba(255, 252, 246, 0.78);
   --adc-mesh-fade: #F5F1EB;
   --adc-mesh-fade-clear: rgba(245, 241, 235, 0);
+
+  /* Semantic status tokens (WCAG AA >= 4.5:1 on card & soft badge) */
+  --adc-status-success: #1F6B45;
+  --adc-status-success-soft: #E6F3EC;
+  --adc-status-warning: #8F5400;
+  --adc-status-warning-soft: #FAF0DC;
+  --adc-status-danger: #B42318;
+  --adc-status-danger-soft: #FCEAE8;
+  --adc-status-info: #1E4E79;
+  --adc-status-info-soft: #E7F0F8;
+
+  /* Expert identity tokens (icon, thin border, role label — always paired with icon + text) */
+  --adc-expert-research: #A51C30;
+  --adc-expert-research-soft: #F9E9EC;
+  --adc-expert-method: #1E3A5F;
+  --adc-expert-method-soft: #E8EEF5;
+  --adc-expert-critical: #2B5B3F;
+  --adc-expert-critical-soft: #E8F2EC;
+
+  /* Speaking badge on burgundy surfaces */
+  --adc-speaking-bg: #FCFBF8;
+  --adc-speaking-fg: #701B29;
+  --adc-speaking-border: rgba(252, 251, 248, 0.72);
+
+  /* Real-time Voice UI states */
+  --adc-voice-idle: var(--adc-muted-fg);
+  --adc-voice-idle-soft: var(--adc-muted);
+  --adc-voice-listening: var(--adc-primary);
+  --adc-voice-listening-soft: rgba(165, 28, 48, 0.12);
+  --adc-voice-thinking: var(--adc-status-info);
+  --adc-voice-thinking-soft: var(--adc-status-info-soft);
+  --adc-voice-speaking: var(--adc-speaking-fg);
+  --adc-voice-speaking-soft: var(--adc-speaking-bg);
+  --adc-voice-muted: var(--adc-muted-fg);
+  --adc-voice-muted-soft: var(--adc-muted);
+  --adc-voice-error: var(--adc-status-danger);
+  --adc-voice-error-soft: var(--adc-status-danger-soft);
 }
 
 .dark {
@@ -44,6 +81,43 @@
   --adc-mesh-ivory: rgba(74, 42, 49, 0.26);
   --adc-mesh-fade: #151112;
   --adc-mesh-fade-clear: rgba(21, 17, 18, 0);
+
+  /* Semantic status tokens (WCAG AA >= 4.5:1 on dark card & soft badge) */
+  --adc-status-success: #6FD19D;
+  --adc-status-success-soft: rgba(111, 209, 157, 0.14);
+  --adc-status-warning: #F0B45A;
+  --adc-status-warning-soft: rgba(240, 180, 90, 0.14);
+  --adc-status-danger: #F97066;
+  --adc-status-danger-soft: rgba(249, 112, 102, 0.15);
+  --adc-status-info: #7AB3E6;
+  --adc-status-info-soft: rgba(122, 179, 230, 0.14);
+
+  /* Expert identity tokens */
+  --adc-expert-research: #E25D6F;
+  --adc-expert-research-soft: rgba(226, 93, 111, 0.16);
+  --adc-expert-method: #82ACE0;
+  --adc-expert-method-soft: rgba(130, 172, 224, 0.15);
+  --adc-expert-critical: #7AC29A;
+  --adc-expert-critical-soft: rgba(122, 194, 154, 0.15);
+
+  /* Speaking badge on burgundy surfaces */
+  --adc-speaking-bg: #FCFBF8;
+  --adc-speaking-fg: #701B29;
+  --adc-speaking-border: rgba(252, 251, 248, 0.72);
+
+  /* Real-time Voice UI states */
+  --adc-voice-idle: var(--adc-muted-fg);
+  --adc-voice-idle-soft: var(--adc-muted);
+  --adc-voice-listening: var(--adc-primary);
+  --adc-voice-listening-soft: rgba(226, 93, 111, 0.18);
+  --adc-voice-thinking: var(--adc-status-info);
+  --adc-voice-thinking-soft: var(--adc-status-info-soft);
+  --adc-voice-speaking: var(--adc-speaking-fg);
+  --adc-voice-speaking-soft: var(--adc-speaking-bg);
+  --adc-voice-muted: var(--adc-muted-fg);
+  --adc-voice-muted-soft: var(--adc-muted);
+  --adc-voice-error: var(--adc-status-danger);
+  --adc-voice-error-soft: var(--adc-status-danger-soft);
 }
 
 @theme inline {
@@ -68,6 +142,41 @@
   --color-border: var(--adc-border);
   --color-border-strong: var(--adc-border-strong);
   --color-ring: var(--adc-primary);
+
+  /* Semantic status utilities */
+  --color-status-success: var(--adc-status-success);
+  --color-status-success-soft: var(--adc-status-success-soft);
+  --color-status-warning: var(--adc-status-warning);
+  --color-status-warning-soft: var(--adc-status-warning-soft);
+  --color-status-danger: var(--adc-status-danger);
+  --color-status-danger-soft: var(--adc-status-danger-soft);
+  --color-status-info: var(--adc-status-info);
+  --color-status-info-soft: var(--adc-status-info-soft);
+
+  /* Expert identity utilities */
+  --color-expert-research: var(--adc-expert-research);
+  --color-expert-research-soft: var(--adc-expert-research-soft);
+  --color-expert-method: var(--adc-expert-method);
+  --color-expert-method-soft: var(--adc-expert-method-soft);
+  --color-expert-critical: var(--adc-expert-critical);
+  --color-expert-critical-soft: var(--adc-expert-critical-soft);
+  --color-speaking-bg: var(--adc-speaking-bg);
+  --color-speaking-fg: var(--adc-speaking-fg);
+  --color-speaking-border: var(--adc-speaking-border);
+
+  /* Voice state utilities */
+  --color-voice-idle: var(--adc-voice-idle);
+  --color-voice-idle-soft: var(--adc-voice-idle-soft);
+  --color-voice-listening: var(--adc-voice-listening);
+  --color-voice-listening-soft: var(--adc-voice-listening-soft);
+  --color-voice-thinking: var(--adc-voice-thinking);
+  --color-voice-thinking-soft: var(--adc-voice-thinking-soft);
+  --color-voice-speaking: var(--adc-voice-speaking);
+  --color-voice-speaking-soft: var(--adc-voice-speaking-soft);
+  --color-voice-muted: var(--adc-voice-muted);
+  --color-voice-muted-soft: var(--adc-voice-muted-soft);
+  --color-voice-error: var(--adc-voice-error);
+  --color-voice-error-soft: var(--adc-voice-error-soft);
 }
 
 @layer base {
@@ -169,8 +278,65 @@ progress.editorial-progress::-moz-progress-bar {
     transition: none;
   }
 
-  .ambient-mesh-blob {
+  .ambient-mesh-blob,
+  .voice-indicator-listening,
+  .voice-indicator-speaking,
+  .voice-indicator-thinking {
     animation: none !important;
+  }
+}
+
+/* Typography utilities: tabular numbers & optimal reading width */
+.editorial-numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-prose {
+  max-width: 65ch;
+  line-height: 1.72;
+}
+
+/* Real-time Voice UI subtle state indicators (disabled under prefers-reduced-motion) */
+.voice-indicator-listening {
+  animation: voice-listening-pulse 1.8s ease-in-out infinite;
+}
+
+.voice-indicator-speaking {
+  animation: voice-speaking-cadence 1.4s ease-in-out infinite;
+}
+
+.voice-indicator-thinking {
+  animation: voice-thinking-breath 1.6s ease-in-out infinite;
+}
+
+@keyframes voice-listening-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes voice-speaking-cadence {
+  0%, 100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scaleY(0.82);
+  }
+}
+
+@keyframes voice-thinking-breath {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.52;
   }
 }
 

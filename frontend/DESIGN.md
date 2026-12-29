@@ -32,12 +32,54 @@ Quản lý qua `src/context/ThemeContext.tsx` (lưu `adc.demo.theme` trong `loca
 | `--adc-border` / `border-border` | `#DDD4C6` | `#362C2E` | Đường kẻ phân cách mảnh |
 | `--adc-border-strong` | `#C8BCB0` | `#4B3E41` | Viền input, nút phụ, dropzone |
 
+### 2.1. Semantic Status Tokens (WCAG AA >= 4.5:1)
+Tách biệt màu trạng thái nghiệp vụ khỏi màu đỏ thương hiệu crimson (`#A51C30`), bảo đảm độ tương phản chữ thường tối thiểu `4.5:1` trên cả nền thẻ (`--adc-card`) và nền badge nhạt (`-soft`) ở cả Light và Dark mode:
+
+| Token CSS / Tailwind | Nền sáng (`:root`) | Nền tối (`.dark`) | Ngữ cảnh sử dụng |
+| :--- | :--- | :--- | :--- |
+| `--adc-status-success` / `text-status-success` | `#1F6B45` | `#6FD19D` | Đã duyệt (`APPROVED`), hoàn tất |
+| `--adc-status-success-soft` / `bg-status-success-soft` | `#E6F3EC` | `rgba(111, 209, 157, 0.14)` | Nền badge thành công / đã duyệt |
+| `--adc-status-warning` / `text-status-warning` | `#8F5400` | `#F0B45A` | Chờ duyệt (`PENDING`), cần xem lại (`NEEDS_REVIEW`) |
+| `--adc-status-warning-soft` / `bg-status-warning-soft` | `#FAF0DC` | `rgba(240, 180, 90, 0.14)` | Nền badge cảnh báo / chờ xử lý |
+| `--adc-status-danger` / `text-status-danger` | `#B42318` | `#F97066` | Lỗi hệ thống / validation / cảnh báo nghiêm trọng |
+| `--adc-status-danger-soft` / `bg-status-danger-soft` | `#FCEAE8` | `rgba(249, 112, 102, 0.15)` | Nền badge lỗi |
+| `--adc-status-info` / `text-status-info` | `#1E4E79` | `#7AB3E6` | Đang diễn ra (`ACTIVE`), thông tin hệ thống |
+| `--adc-status-info-soft` / `bg-status-info-soft` | `#E7F0F8` | `rgba(122, 179, 230, 0.14)` | Nền badge thông tin |
+
+### 2.2. Expert Identity Tokens & Speaking Badge
+Crimson vẫn là màu thương hiệu chủ đạo toàn hệ thống. Màu riêng của 3 chuyên gia **chỉ** dùng cho icon, viền mảnh và tên/nhãn vai trò; **luôn** đi kèm icon + nhãn vai trò bằng chữ, không bao giờ chỉ dựa vào màu sắc:
+
+| Chuyên gia (`AgentRole`) | Token CSS / Tailwind | Nền sáng (`:root`) | Nền tối (`.dark`) | Nền nhẹ (`-soft`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `RESEARCH_AGENT` (Nội dung) | `--adc-expert-research` | `#A51C30` | `#E25D6F` | Light `#F9E9EC` / Dark `rgba(226, 93, 111, 0.16)` |
+| `METHOD_AGENT` (Phương pháp) | `--adc-expert-method` | `#1E3A5F` | `#82ACE0` | Light `#E8EEF5` / Dark `rgba(130, 172, 224, 0.15)` |
+| `CRITICAL_REVIEWER` (Lập luận) | `--adc-expert-critical` | `#2B5B3F` | `#7AC29A` | Light `#E8F2EC` / Dark `rgba(122, 194, 154, 0.15)` |
+
+- **Huy hiệu "Đang nói" trên khối nền burgundy** (dùng nhất quán ở cả Light & Dark mode):
+  - `--adc-speaking-bg`: `#FCFBF8` (`bg-speaking-bg`)
+  - `--adc-speaking-fg`: `#701B29` (`text-speaking-fg`)
+  - `--adc-speaking-border`: `rgba(252, 251, 248, 0.72)` (`border-speaking-border`)
+
+### 2.3. Real-time Voice UI States (D4.4–D4.8)
+Chuẩn hóa 6 trạng thái tương tác giọng nói thời gian thực, mỗi trạng thái đi kèm token màu, nhãn tiếng Việt rõ ràng và indicator nhẹ (tự động tắt chuyển động khi `prefers-reduced-motion: reduce`):
+
+| Trạng thái | Token màu (`--adc-voice-*`) | Nền nhẹ (`-soft`) | Indicator CSS / Hành vi |
+| :--- | :--- | :--- | :--- |
+| `idle` | `--adc-voice-idle` (`--adc-muted-fg`) | `--adc-voice-idle-soft` (`--adc-muted`) | Tĩnh, sẵn sàng bật micro hoặc nhập văn bản |
+| `listening` | `--adc-voice-listening` (`--adc-primary`) | Light `rgba(165, 28, 48, 0.12)` / Dark `rgba(226, 93, 111, 0.18)` | `.voice-indicator-listening` (nhịp pulse nhẹ `1.8s`, tắt khi reduced-motion) |
+| `thinking` | `--adc-voice-thinking` (`--adc-status-info`) | `--adc-voice-thinking-soft` | `.voice-indicator-thinking` (nhịp mờ nhẹ `1.6s`, đang xử lý câu hỏi/phản hồi) |
+| `speaking` | `--adc-voice-speaking` (`--adc-speaking-fg`) | `--adc-voice-speaking-soft` (`--adc-speaking-bg`) | `.voice-indicator-speaking` (nhịp nhẹ `1.4s`, kết hợp huy hiệu "Đang nói") |
+| `muted` | `--adc-voice-muted` (`--adc-muted-fg`) | `--adc-voice-muted-soft` (`--adc-muted`) | Tĩnh, hiển thị rõ micro đang tắt tiếng |
+| `error` | `--adc-voice-error` (`--adc-status-danger`) | `--adc-voice-error-soft` | Tĩnh, thông báo lỗi micro/kết nối kèm hướng dẫn chuyển sang gõ chữ |
+
 ## 3. Typography
 - **Font chính**: `Be Vietnam Pro` đóng gói cục bộ qua `@fontsource/be-vietnam-pro` (các weight `300`, `400`, `400-italic`, `500`, `600`, `700`, `800`), fallback `system-ui, -apple-system, sans-serif`.
 - **Phân cấp trang chủ sinh viên**:
   - Hero `<h1>`: `text-[1.75rem] sm:text-[2.25rem] lg:text-[2.15rem] xl:text-[2.6rem] font-extrabold tracking-[-0.025em] leading-[1.16]`, chia 2 dòng cân đối trên desktop (`1024px` trở lên), nhấn cụm `hội đồng phản biện` bằng `text-primary`.
   - Section `<h2>`: `text-2xl sm:text-3xl font-bold tracking-tight`.
   - Body lead: `text-base sm:text-[1.0625rem] leading-[1.72] text-muted-foreground`, giới hạn độ rộng dòng `max-w-[52ch]`.
+  - **Số liệu học thuật (`tabular-nums`)**: sử dụng `tabular-nums` (Tailwind) hoặc utility `.editorial-numeric` cho toàn bộ điểm Rubric (`3.5 / 4`), thời lượng phiên, đếm lượt phản biện và bộ đếm giờ giọng nói để các cột số thẳng hàng, không rung khi cập nhật.
+  - **Đọc transcript & nhận xét dài**: giới hạn độ rộng dòng tối ưu `max-w-[65ch]` (hoặc utility `.editorial-prose` với `max-width: 65ch; line-height: 1.72`) cho câu hỏi/câu trả lời trong transcript và đoạn nhận xét chi tiết.
   - Đường link editorial (`.editorial-link`): underline CSS trượt từ trái sang phải khi hover/focus.
 
 ## 4. Glassmorphism & Ambient Background
@@ -71,8 +113,11 @@ Triển khai bằng `motion/react` (`MotionConfig reducedMotion="user"` trong `s
 - **Responsive**: Kiểm chứng không tràn ngang (`scrollWidth <= innerWidth` trên `html` và `main`) tại `320px`, `390px`, `768px`, `1024px`, `1280px`, `1440px`, `1920px`.
 - **Accessibility**: Skip link `Đến nội dung chính`, hệ thống tab WAI-ARIA (`role="tablist"`, `role="tab"`, `role="tabpanel"`, điều hướng `ArrowLeft`/`ArrowRight`/`Home`/`End`), `:focus-visible` ring rõ nét, độ tương phản đạt WCAG AA ở cả Light/Dark Mode, và tôn trọng `prefers-reduced-motion` cho mọi hiệu ứng Motion & CSS.
 
-## 9. Quy tắc cho các màn hình tiếp theo (`/defense`, `/result`, `/lecturer`, `/voice-test`)
-- Sử dụng token ngữ nghĩa (`bg-background`, `text-foreground`, `bg-card`, `text-muted-foreground`, `border-border`, `bg-btn-primary`, `text-primary`) để hỗ trợ đồng bộ Light/Dark Mode.
-- Không hardcode tên chuyên gia; luôn đọc từ `@/config/councilExperts.ts`.
+## 9. Quy tắc đồng nhất Student ↔ Lecturer & các màn hình tiếp theo (`/defense`, `/result`, `/lecturer`, `/voice-test`)
+- **Đồng nhất Tailwind (`global.css`) và CSS Modules (`src/features/review/review.module.css`)**:
+  - Cả hai tầng phải đọc trực tiếp từ cùng bộ biến `--adc-*` (bao gồm `--adc-status-*`, `--adc-expert-*`, `--adc-speaking-*`, `--adc-voice-*`).
+  - **Không hardcode mã màu** (hex/rgb) ngoài hệ thống token `--adc-*` trong các màn hình Student và Lecturer.
+  - **Thống nhất hình khối & bố cục**: thẻ kết quả/khối trọng tâm dùng `border-t-2 border-t-primary`, bán kính bo góc nhất quán (`rounded-sm` cho input/badge/control và `rounded-md`/chuẩn `<Card>` cho khối nội dung), khung căn giữa tối đa `max-w-6xl` cho các trang nội dung chính.
+- Không hardcode tên chuyên gia; luôn đọc từ `@/config/councilExperts.ts`, kèm icon và nhãn vai trò rõ ràng.
 - Giữ surfaces phẳng/giấy học thuật cho nội dung làm việc chính; chỉ dùng glassmorphism tại Navbar và thành phần minh họa/nổi bật có kiểm soát.
 - Sử dụng `<Button>` và `<Card>` dùng chung, không thêm icon trang trí dư thừa hay thay đổi API contracts trong `src/types/*` và `src/services/*`.
