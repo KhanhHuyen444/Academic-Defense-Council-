@@ -6,7 +6,7 @@ import { MockQuestionProvider } from '../dist/providers/mockQuestionProvider.js'
 import { createOpeningProvider, resolveQuestionProvider } from '../dist/providers/providerResolver.js';
 import { createSessionService } from '../dist/services/sessionService.js';
 import { SessionError, SessionMetadataError } from '../dist/types/sessionError.js';
-import { inspectEnvelope } from '../dist/utils/sessionStateValidation.js';
+import { inspectEnvelope, inspectSessionState } from '../dist/utils/sessionStateValidation.js';
 
 const userId = '00000000-0000-4000-8000-000000000011';
 const otherUserId = '00000000-0000-4000-8000-000000000099';
@@ -404,11 +404,47 @@ test('AI session full lifecycle: Create, Submit, Restart Recovery, GET, Manual E
   assert.equal(sub2.next_turn.strategy, 'MOVE_ON');
   assert.equal(mem.sessions.get(created.session_id).sharedState.revision, 3);
 
-  // Telemetry preserved internally for D3.2.3
+  // Telemetry preserved internally for D3.2.3, separating answered vs generated turns
   assert.equal(telemetry.length, 3);
+  assert.equal(telemetry[0].answeredTurnId, undefined);
+  assert.equal(telemetry[0].generatedTurnId, aiTurn1Id);
+  assert.equal(telemetry[0].generatedTurnIndex, 1);
+  assert.equal(telemetry[0].classification_logs.length, 0);
+  assert.equal(telemetry[0].generation_logs.length, 1);
+
+  assert.equal(telemetry[1].answeredTurnId, aiTurn1Id);
+  assert.equal(telemetry[1].answeredTurnIndex, 1);
   assert.equal(telemetry[1].answer_assessment, 'M2_PARTIAL');
+  assert.equal(telemetry[1].classification_logs.length, 1);
+  assert.equal(telemetry[1].classification_logs[0].phase, 'ANSWER_CLASSIFICATION');
+  assert.equal(telemetry[1].generatedTurnId, aiTurn2Id);
+  assert.equal(telemetry[1].generatedTurnIndex, 2);
+  assert.equal(telemetry[1].generation_logs.length, 1);
+  assert.equal(telemetry[1].generation_logs[0].phase, 'QUESTION_GENERATION');
   assert.equal(telemetry[1].tech_logs.length, 2);
+
+  assert.equal(telemetry[2].answeredTurnId, aiTurn2Id);
+  assert.equal(telemetry[2].answeredTurnIndex, 2);
   assert.equal(telemetry[2].answer_assessment, 'M1_ADEQUATE');
+  assert.equal(telemetry[2].generatedTurnId, aiTurn3Id);
+  assert.equal(telemetry[2].generatedTurnIndex, 3);
+
+  // DB vs snapshot history drift detection (role, strategy, question, answer, evidence_chunks)
+  const dbSnapshot = {
+    ...mem.sessions.get(created.session_id),
+    turns: Array.from(mem.turns.values()).sort((a, b) => a.turnIndex - b.turnIndex),
+  };
+  for (const mutateHistory of [
+    env => { env.state_snapshot.state.history[0].agent_role = 'METHOD_AGENT'; },
+    env => { env.state_snapshot.state.history[0].strategy = 'PROBE'; },
+    env => { env.state_snapshot.state.history[0].raw_ai_question = 'Drifted question?'; },
+    env => { env.state_snapshot.state.history[0].student_answer = 'Drifted answer'; },
+    env => { env.state_snapshot.state.history[0].evidence_chunks[0].snippet = 'Drifted snippet'; },
+  ]) {
+    const drifted = structuredClone(dbSnapshot.sharedState);
+    mutateHistory(drifted);
+    assert.equal(inspectSessionState(drifted, dbSnapshot).kind, 'SNAPSHOT_MISMATCH');
+  }
 
   // 4) GET returns ordered transcript with citations and no internal fields
   const got = await service2.get(created.session_id, actor);

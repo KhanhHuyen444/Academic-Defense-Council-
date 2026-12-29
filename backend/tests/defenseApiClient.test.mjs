@@ -346,12 +346,67 @@ test('rejects invalid citations and mismatched chunk provenance', async () => {
     p => { p.evidence_chunks = [{ chunk_id: otherId, page_number: 3, snippet: 'x' }]; },
     p => { p.evidence_chunks = [{ chunk_id: chunk1Id, page_number: 99, snippet: 'Giảm sai lệch' }]; },
     p => { p.evidence_chunks = [{ chunk_id: chunk1Id, page_number: 3, snippet: '   ' }]; },
+    // Response evidence_chunks không khớp latest history evidence_chunks
+    p => {
+      p.evidence_chunks = [{ chunk_id: chunk1Id, page_number: 3, snippet: 'đối soát mã vạch' }];
+    },
+    // Snippet bịa đặt không có trong retrieved chunk content
+    p => {
+      const fake = [{ chunk_id: chunk1Id, page_number: 3, snippet: 'nội dung bịa đặt không tồn tại' }];
+      p.evidence_chunks = fake;
+      p.state_snapshot.state.history[0].evidence_chunks = fake;
+    },
   ]) {
     const p = startPayload();
     mutate(p);
     await assert.rejects(
       clientWith(async () => Response.json(p)).startDefense(startRequest()),
       fails('INVALID_CITATION'),
+    );
+  }
+
+  // Whitespace normalization & Python PII sanitization compatibility -> MUST PASS
+  const pSanitized = startPayload();
+  pSanitized.state_snapshot.state.last_retrieved_chunks[0].content =
+    'Sinh viên thực hiện: Nguyễn Thái Bình\nEmail: binh@example.com\nGiảm   sai lệch\ndữ liệu tồn kho.';
+  const sanitizedEv = [
+    { chunk_id: chunk1Id, page_number: 3, snippet: 'Sinh viên thực hiện: [ĐÃ ẨN ĐỊNH DANH] Email: [ĐÃ ẨN EMAIL] Giảm sai lệch dữ liệu tồn kho.' },
+  ];
+  pSanitized.evidence_chunks = sanitizedEv;
+  pSanitized.state_snapshot.state.history[0].evidence_chunks = sanitizedEv;
+  const ok = await clientWith(async () => Response.json(pSanitized)).startDefense(startRequest());
+  assert.deepEqual(ok.evidence_chunks, sanitizedEv);
+});
+
+test('rejects mutated history, wrong pending answer, and changed domain_context or max_followups_per_topic', async () => {
+  // Start mutates domain_context or max_followups_per_topic
+  for (const mutate of [
+    p => { p.state_snapshot.state.max_followups_per_topic = 2; },
+    p => { p.state_snapshot.state.domain_context.topic = 'Đề tài bị sửa'; },
+  ]) {
+    const p = startPayload();
+    mutate(p);
+    await assert.rejects(
+      clientWith(async () => Response.json(p)).startDefense(startRequest()),
+      fails('INVALID_STATE_SNAPSHOT'),
+    );
+  }
+
+  // Respond mutates prior turn, sets wrong student_answer, or alters domain_context/max_followups
+  for (const mutate of [
+    p => { p.state_snapshot.state.history[0].raw_ai_question = 'Câu hỏi cũ bị sửa?'; },
+    p => { p.state_snapshot.state.history[0].agent_role = 'METHOD_AGENT'; },
+    p => { p.state_snapshot.state.history[0].strategy = 'PROBE'; },
+    p => { p.state_snapshot.state.history[0].evidence_chunks[0].snippet = 'snippet cũ bị sửa'; },
+    p => { p.state_snapshot.state.history[0].student_answer = 'Câu trả lời bị sửa khác request'; },
+    p => { p.state_snapshot.state.max_followups_per_topic = 2; },
+    p => { p.state_snapshot.state.domain_context.summary = 'Tóm tắt bị sửa'; },
+  ]) {
+    const p = respondPayload();
+    mutate(p);
+    await assert.rejects(
+      clientWith(async () => Response.json(p)).respondDefense(respondRequest()),
+      fails('INVALID_STATE_SNAPSHOT'),
     );
   }
 });
@@ -377,6 +432,21 @@ test('rejects duplicate call_id and inconsistent tech_log/tech_logs', async () =
     clientWith(async () => Response.json(orphanTechLog)).startDefense(startRequest()),
     fails('INVALID_TECH_LOG'),
   );
+
+  // tech_log must match tech_logs entry with same call_id on model_name, tokens and latency_ms
+  for (const patch of [
+    { model_name: 'other-model' },
+    { input_tokens: 9999 },
+    { output_tokens: 9999 },
+    { latency_ms: 9999 },
+  ]) {
+    const p = respondPayload();
+    Object.assign(p.tech_log, patch);
+    await assert.rejects(
+      clientWith(async () => Response.json(p)).respondDefense(respondRequest()),
+      fails('INVALID_TECH_LOG'),
+    );
+  }
 });
 
 test('classifies timeout, network, redirect and invalid JSON without retry', async () => {

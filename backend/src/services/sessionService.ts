@@ -23,12 +23,16 @@ type Tx = Prisma.TransactionClient;
 
 export interface TurnTelemetryEvent {
   sessionId: string;
-  turnId: string;
-  turnIndex: number;
   phase: 'opening' | 'next';
+  answeredTurnId?: string;
+  answeredTurnIndex?: number;
   answer_assessment?: AnswerAssessment;
-  tech_log?: DefenseTechLog;
-  tech_logs?: DefenseTechLogRecord[];
+  classification_logs: DefenseTechLogRecord[];
+  generatedTurnId: string;
+  generatedTurnIndex: number;
+  generation_log?: DefenseTechLog;
+  generation_logs: DefenseTechLogRecord[];
+  tech_logs: DefenseTechLogRecord[];
 }
 
 type Dependencies = {
@@ -209,13 +213,16 @@ export function createSessionService({
       const turn = await tx.defenseTurn.create({ data: questionRow(id, turnId, 1, question) });
       validateSessionState(row.sharedState, { ...row, turns: [turn] }, 'CREATE');
       if (mode === 'AI') {
+        const allLogs = [...(question.tech_logs ?? [])];
         emitTelemetry({
           sessionId: id,
-          turnId,
-          turnIndex: 1,
           phase: 'opening',
-          tech_log: question.tech_log,
-          tech_logs: question.tech_logs,
+          classification_logs: [],
+          generatedTurnId: turnId,
+          generatedTurnIndex: 1,
+          generation_log: question.tech_log,
+          generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
+          tech_logs: allLogs,
         });
       }
       return { result: mapCreateSession(row, turn), changed: true };
@@ -279,14 +286,19 @@ export function createSessionService({
       });
       validateSessionState(saved.sharedState, saved, 'SUBMIT');
       if (state.provider.mode === 'AI') {
+        const allLogs = [...(question.tech_logs ?? [])];
         emitTelemetry({
           sessionId: id,
-          turnId: nextId,
-          turnIndex: index + 1,
           phase: 'next',
+          answeredTurnId: turnId,
+          answeredTurnIndex: index,
           answer_assessment: question.answer_assessment,
-          tech_log: question.tech_log,
-          tech_logs: question.tech_logs,
+          classification_logs: allLogs.filter(log => log.phase === 'ANSWER_CLASSIFICATION'),
+          generatedTurnId: nextId,
+          generatedTurnIndex: index + 1,
+          generation_log: question.tech_log,
+          generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
+          tech_logs: allLogs,
         });
       }
       return { result: mapSubmitTurn(saved, saved.turns[index - 1], saved.turns[index]), changed: true };

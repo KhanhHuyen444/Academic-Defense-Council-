@@ -252,6 +252,69 @@ function sameUuid(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+const LABELED_PII_RE = /(?:^|(?<=[\s\],;]))((?:sinh\s*viên\s*thực\s*hiện|tác\s*giả|học\s*viên|người\s*thực\s*hiện|giảng\s*viên\s*hướng\s*dẫn|gvhd|mssv|mã\s*sinh\s*viên|mã\s*số\s*sinh\s*viên)\s*:\s*)([^,;\n]+)/gim;
+const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const PHONE_RE = /(?<!\d)(?:\+84|0)(?:[\s.-]?\d){8,10}(?!\d)/g;
+
+function sanitizePiiLikePython(text: string): string {
+  return text
+    .replace(LABELED_PII_RE, '$1[ĐÃ ẨN ĐỊNH DANH]')
+    .replace(EMAIL_RE, '[ĐÃ ẨN EMAIL]')
+    .replace(PHONE_RE, '[ĐÃ ẨN SĐT]');
+}
+
+function sameEvidenceChunks(a: DefenseEvidenceChunk[], b: DefenseEvidenceChunk[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      !sameUuid(a[i].chunk_id, b[i].chunk_id) ||
+      a[i].page_number !== b[i].page_number ||
+      a[i].snippet !== b[i].snippet
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameTurnRecord(a: DefenseTurnRecord, b: DefenseTurnRecord, expectedAnswer?: string | null): boolean {
+  const answer = expectedAnswer !== undefined ? expectedAnswer : a.student_answer;
+  return (
+    sameUuid(a.turn_id, b.turn_id) &&
+    a.turn_index === b.turn_index &&
+    a.agent_role === b.agent_role &&
+    a.strategy === b.strategy &&
+    a.raw_ai_question === b.raw_ai_question &&
+    b.student_answer === answer &&
+    sameEvidenceChunks(a.evidence_chunks, b.evidence_chunks)
+  );
+}
+
+function sameDomainContext(a: DomainContextDto, b: DomainContextDto): boolean {
+  if (
+    !sameUuid(a.thesis_id, b.thesis_id) ||
+    a.field !== b.field ||
+    a.topic !== b.topic ||
+    a.methodology !== b.methodology ||
+    a.summary !== b.summary ||
+    a.technologies.length !== b.technologies.length ||
+    a.key_objectives.length !== b.key_objectives.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.technologies.length; i++) {
+    if (a.technologies[i] !== b.technologies[i]) return false;
+  }
+  for (let i = 0; i < a.key_objectives.length; i++) {
+    if (a.key_objectives[i] !== b.key_objectives[i]) return false;
+  }
+  return true;
+}
+
 function endpoint(baseUrl: string | undefined, path: '/defense/start' | '/defense/respond'): string {
   try {
     if (!baseUrl) throw new Error();
@@ -412,7 +475,14 @@ function parseTechLogsStrict(
     records.push(parsed);
 
     if (sameUuid(parsed.call_id, techLog.call_id)) {
-      if (parsed.phase !== 'QUESTION_GENERATION' || parsed.status !== 'SUCCESS') {
+      if (
+        parsed.phase !== 'QUESTION_GENERATION' ||
+        parsed.status !== 'SUCCESS' ||
+        parsed.model_name !== techLog.model_name ||
+        parsed.input_tokens !== techLog.input_tokens ||
+        parsed.output_tokens !== techLog.output_tokens ||
+        parsed.latency_ms !== techLog.latency_ms
+      ) {
         throw new DefenseApiError('INVALID_TECH_LOG');
       }
       matchedQuestionLog = true;
@@ -575,7 +645,11 @@ function parseStateSnapshot(value: unknown, expect: SnapshotExpectations): Defen
 function validateCitationsAgainstRetrieved(
   evidenceChunks: DefenseEvidenceChunk[],
   retrievedChunks: DefenseRetrievedChunk[],
+  latestHistoryEvidence?: DefenseEvidenceChunk[],
 ): void {
+  if (latestHistoryEvidence && !sameEvidenceChunks(evidenceChunks, latestHistoryEvidence)) {
+    throw new DefenseApiError('INVALID_CITATION');
+  }
   if (retrievedChunks.length > 0 && evidenceChunks.length === 0) {
     throw new DefenseApiError('INVALID_CITATION');
   }
@@ -586,6 +660,12 @@ function validateCitationsAgainstRetrieved(
   for (const ev of evidenceChunks) {
     const source = byId.get(ev.chunk_id.toLowerCase());
     if (!source || source.page_number !== ev.page_number) {
+      throw new DefenseApiError('INVALID_CITATION');
+    }
+    const normSnippet = normalizeWhitespace(ev.snippet);
+    const normRaw = normalizeWhitespace(source.content);
+    const normSanitized = normalizeWhitespace(sanitizePiiLikePython(source.content));
+    if (!normSnippet || (!normRaw.includes(normSnippet) && !normSanitized.includes(normSnippet))) {
       throw new DefenseApiError('INVALID_CITATION');
     }
   }
@@ -658,7 +738,18 @@ function parseStartResponse(value: unknown, req: DefenseStartRequest): DefenseSt
     expectedStrategy: value.strategy,
     expectedQuestion: value.raw_ai_question,
   });
-  validateCitationsAgainstRetrieved(evidence_chunks, state_snapshot.state.last_retrieved_chunks);
+  if (
+    state_snapshot.state.max_followups_per_topic !== req.max_followups_per_topic ||
+    !sameDomainContext(state_snapshot.state.domain_context, req.domain_context)
+  ) {
+    throw new DefenseApiError('INVALID_STATE_SNAPSHOT');
+  }
+  const latestTurn = state_snapshot.state.history[state_snapshot.state.history.length - 1];
+  validateCitationsAgainstRetrieved(
+    evidence_chunks,
+    state_snapshot.state.last_retrieved_chunks,
+    latestTurn.evidence_chunks,
+  );
 
   const tech_log = parseTechLog(value.tech_log);
   const tech_logs = parseTechLogsStrict(value.tech_logs, tech_log, false);
@@ -710,7 +801,30 @@ function parseRespondResponse(value: unknown, req: DefenseRespondRequest): Defen
     expectedStrategy: value.strategy,
     expectedQuestion: value.raw_ai_question,
   });
-  validateCitationsAgainstRetrieved(evidence_chunks, state_snapshot.state.last_retrieved_chunks);
+  const prevState = req.state_snapshot.state;
+  const nextState = state_snapshot.state;
+  if (
+    nextState.max_followups_per_topic !== prevState.max_followups_per_topic ||
+    !sameDomainContext(nextState.domain_context, prevState.domain_context) ||
+    nextState.history.length !== prevState.history.length + 1
+  ) {
+    throw new DefenseApiError('INVALID_STATE_SNAPSHOT');
+  }
+  for (let i = 0; i < prevState.history.length - 1; i++) {
+    if (!sameTurnRecord(prevState.history[i], nextState.history[i])) {
+      throw new DefenseApiError('INVALID_STATE_SNAPSHOT');
+    }
+  }
+  const prevPendingIdx = prevState.history.length - 1;
+  if (!sameTurnRecord(prevState.history[prevPendingIdx], nextState.history[prevPendingIdx], req.student_answer)) {
+    throw new DefenseApiError('INVALID_STATE_SNAPSHOT');
+  }
+  const latestTurn = nextState.history[nextState.history.length - 1];
+  validateCitationsAgainstRetrieved(
+    evidence_chunks,
+    nextState.last_retrieved_chunks,
+    latestTurn.evidence_chunks,
+  );
 
   const tech_log = parseTechLog(value.tech_log);
   const tech_logs = parseTechLogsStrict(value.tech_logs, tech_log, true);

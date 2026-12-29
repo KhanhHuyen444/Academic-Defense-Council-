@@ -255,11 +255,30 @@ export function inspectSessionState(raw: unknown, snapshot: SessionSnapshot): In
   const history = result.envelope.state_snapshot.state.history;
   if (history.length !== view.turns.length) return { kind: 'SNAPSHOT_MISMATCH' };
   for (let i = 0; i < view.turns.length; i++) {
+    const hTurn = history[i];
+    const dbTurn = view.turns[i];
+    const dbAnswer = dbTurn.student_answer ?? null;
     if (
-      history[i].turn_id.toLowerCase() !== view.turns[i].turn_id.toLowerCase() ||
-      history[i].turn_index !== view.turns[i].turn_index
+      hTurn.turn_id.toLowerCase() !== dbTurn.turn_id.toLowerCase() ||
+      hTurn.turn_index !== dbTurn.turn_index ||
+      hTurn.agent_role !== dbTurn.agent_role ||
+      hTurn.strategy !== dbTurn.strategy ||
+      hTurn.raw_ai_question !== dbTurn.raw_ai_question ||
+      hTurn.student_answer !== dbAnswer ||
+      hTurn.evidence_chunks.length !== dbTurn.evidence_chunks.length
     ) {
       return { kind: 'SNAPSHOT_MISMATCH' };
+    }
+    for (let j = 0; j < hTurn.evidence_chunks.length; j++) {
+      const hEv = hTurn.evidence_chunks[j];
+      const dbEv = dbTurn.evidence_chunks[j];
+      if (
+        hEv.chunk_id.toLowerCase() !== dbEv.chunk_id.toLowerCase() ||
+        hEv.page_number !== dbEv.page_number ||
+        hEv.snippet !== dbEv.snippet
+      ) {
+        return { kind: 'SNAPSHOT_MISMATCH' };
+      }
     }
   }
   return result;
