@@ -1,0 +1,485 @@
+import { CircleCheck, Target, BookOpen, Microscope, MessagesSquare, Quote, ArrowUpRight, ArrowLeft, ArrowRight, ChevronDown, ArrowDownRight } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
+import { EDITORIAL_EASE, HeroFadeUp, ScrollReveal } from '@/components/motion/EditorialMotion'
+import { useEffect, useId, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Card } from '@/components/ui/card'
+import { HeroAmbientMesh } from './home/HeroAmbientMesh'
+import { isHistoryExample } from './historyDemo'
+import { COUNCIL_EXPERTS, COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
+import { createApi, type Transcript } from '@/services/api'
+import { demoAssessment, demoOverview, demoTurns, dimensionNames } from '@/services/demoAssessment'
+
+const label = 'text-xs font-semibold text-burgundy'
+const heading = 'text-xl font-bold tracking-tight sm:text-2xl'
+type Criterion = keyof typeof dimensionNames
+const names: Record<Criterion, string> = {
+  D1: 'Hiểu biết về nghiên cứu',
+  D2: 'Lập luận học thuật',
+  D3: 'Lý giải dựa trên bằng chứng',
+  D4: 'Phản hồi câu hỏi',
+  D5: 'Tư duy phản biện',
+}
+
+function ReportTitle() {
+  return (
+    <header>
+      <p className="mb-3 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-burgundy">
+        <span className="h-0.5 w-7 bg-primary" aria-hidden="true" />
+        Phiên luyện tập · <span>DEMO</span>
+      </p>
+      <h1 className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.025em] sm:text-4xl">
+        Kết quả <span className="text-primary">phản biện</span>
+      </h1>
+    </header>
+  )
+}
+
+const highlights = [
+  { id: 'D4', title: 'Điểm mạnh', icon: CircleCheck },
+  { id: 'D3', title: 'Điểm cần cải thiện', icon: Target },
+] as const
+
+function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
+  const { dimensions, overall_feedback } = demoAssessment
+  const turns = demoTurns
+  return (
+    <div className="grid items-center gap-7 lg:grid-cols-[0.8fr_1.2fr] lg:gap-10">
+      <HeroFadeUp>
+        <ReportTitle />
+        <p className="mt-3 max-w-[46ch] text-sm leading-6 text-muted-foreground sm:text-base">
+          Ví dụ minh họa · Dự báo nhu cầu tồn kho theo tuần
+        </p>
+        <div className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm font-medium">
+          <a href="#transcript" className="editorial-link py-1 hover:text-primary">
+            <MessagesSquare size={16} aria-hidden="true" className="text-burgundy" />
+            {turns.length} câu hỏi
+          </a>
+          <a href="#rubric" className="editorial-link py-1 hover:text-primary">
+            <BookOpen size={16} aria-hidden="true" className="text-burgundy" />
+            {axes.length} tiêu chí
+          </a>
+        </div>
+        <a href="#council-title" className="editorial-link mt-4 text-sm font-semibold text-primary">
+          Xem góc nhìn hội đồng <ArrowDownRight size={16} aria-hidden="true" />
+        </a>
+      </HeroFadeUp>
+      <HeroFadeUp delay={0.1} className="border-t border-border-strong pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+          <div>
+            <p className={label}>Điểm tổng quan · DEMO</p>
+            <strong className="mt-1 block text-4xl font-semibold tracking-tight text-primary tabular-nums">{demoOverview}</strong>
+          </div>
+          <section className="min-w-[12rem] flex-1">
+            <h2 className={label}>Nhận xét hệ thống</h2>
+            <p className="mt-1.5 text-lg font-semibold leading-snug tracking-tight">{overall_feedback}</p>
+          </section>
+        </div>
+        <div className="mt-5 grid gap-5 border-t pt-5 sm:grid-cols-2 sm:gap-8">
+          {highlights.map(({ id, title, icon: Icon }) => (
+            <section key={id} className="flex flex-col items-start">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Icon size={16} aria-hidden="true" className="text-burgundy" />{title}
+              </h3>
+              <p className="mt-1.5 flex-1 text-sm leading-6 text-muted-foreground">{dimensions[id].rationale}</p>
+              <button type="button" onClick={() => onEvidence(id)}
+                className="editorial-link mt-2 py-1 text-xs font-semibold text-primary">
+                Xem minh chứng {id} <ArrowDownRight size={14} aria-hidden="true" />
+              </button>
+            </section>
+          ))}
+        </div>
+      </HeroFadeUp>
+    </div>
+  )
+}
+
+const axes = [
+  { id: 'D1', title: 'Nghiên cứu', x: 50, y: 8 },
+  { id: 'D2', title: 'Lập luận', x: 86, y: 36 },
+  { id: 'D3', title: 'Bằng chứng', x: 73, y: 90 },
+  { id: 'D4', title: 'Phản hồi', x: 27, y: 90 },
+  { id: 'D5', title: 'Phản biện', x: 14, y: 36 },
+] as const
+
+function point(index: number, level: number) {
+  const angle = index * 2 * Math.PI / axes.length
+  const radius = 104 * level / 4
+  return [220 + Math.sin(angle) * radius, 166 - Math.cos(angle) * radius]
+}
+
+function Radar({ selected, select }: { selected: Criterion; select: (id: Criterion) => void }) {
+  const reduced = useReducedMotion()
+  const vertices = axes.map(({ id }, index) => {
+    const { score } = demoAssessment.dimensions[id]
+    return typeof score === 'number' ? point(index, score) : null
+  })
+  return (
+    <div className="relative mx-auto aspect-[440/330] w-full max-w-[31rem]">
+      <svg viewBox="0 0 440 330" aria-hidden="true" className="absolute inset-0 w-full overflow-visible">
+        {[4, 3, 2, 1].map(level => (
+          <polygon key={level} points={axes.map((_, i) => point(i, level).join(',')).join(' ')}
+            className="fill-primary/[0.025] stroke-border-strong" />
+        ))}
+        {axes.map(({id}, i) => {
+          const [x, y] = point(i, 4)
+          return <line key={id} x1="220" y1="166" x2={x} y2={y} className={selected === id ? 'stroke-primary' : 'stroke-border-strong'} strokeDasharray="3 4" />
+        })}
+        <motion.g style={{ transformOrigin: '220px 166px' }}
+          initial={reduced ? false : { scale: 0.65, opacity: 0 }}
+          whileInView={{ scale: 1, opacity: 1 }} viewport={{ once: true }}
+          transition={{ duration: reduced ? 0 : 0.7, ease: EDITORIAL_EASE }}>
+          {vertices.every(Boolean) && (
+            <polygon points={vertices.join(' ')} strokeWidth="2.5" strokeLinejoin="round" className="fill-primary/25 stroke-primary" />
+          )}
+          {vertices.map((vertex, i) => {
+            if (!vertex) return null
+            const { id } = axes[i]
+            const active = selected === id
+            return (
+              <g key={id} transform={'translate(' + vertex.join(' ') + ')'} onClick={() => select(id)} className="group cursor-pointer">
+                <circle r="17" className={active ? 'fill-primary/20' : 'fill-transparent group-hover:fill-primary/10'} />
+                <circle r={active ? 8 : 5} strokeWidth="2.5" className="fill-primary stroke-card" />
+              </g>
+            )
+          })}
+        </motion.g>
+      </svg>
+      <dl className="pointer-events-none absolute inset-0">
+        {axes.map(({id, title, x, y}) => (
+          <div key={id} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: x + '%', top: y + '%' }}>
+            <dt>
+              <button type="button" aria-pressed={selected === id} aria-controls="criterion-detail"
+                aria-label={names[id] + ' · ' + id + ' · ' + demoAssessment.dimensions[id].score + ' trên 4'}
+                onClick={() => select(id)}
+                className={'pointer-events-auto min-h-11 rounded-md px-1 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:px-2 sm:text-sm ' +
+                  (selected === id ? 'bg-btn-primary text-primary-foreground' : 'hover:bg-muted')}>
+                <span className="mr-1 hidden text-[10px] opacity-85 sm:inline">{id}</span>{title}
+                <span className="mt-0.5 block tabular-nums">{demoAssessment.dimensions[id].score} / 4</span>
+              </button>
+            </dt>
+            <dd className="sr-only">{id}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+function Evidence({ id, current, select }: { id: Criterion; current: number; select: (id: Criterion, turn?: number) => void }) {
+  const reduced = useReducedMotion()
+  const { score, rationale, evidence_turns } = demoAssessment.dimensions[id]
+  const turn = demoTurns.find(item => item.turn_index === current)
+  const related = axes.filter(axis => axis.id !== id && demoAssessment.dimensions[axis.id].evidence_turns.includes(current))
+  return (
+    <motion.div initial={reduced ? false : { opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.26, ease: EDITORIAL_EASE }}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-burgundy">Tiêu chí {id} · Phiên mẫu</p>
+          <h3 className="mt-2 text-lg font-bold tracking-tight sm:text-xl">{names[id]}</h3>
+        </div>
+        <p className="shrink-0 text-sm font-medium text-muted-foreground"><strong className="text-3xl font-bold text-primary">{score}</strong> / 4</p>
+      </div>
+      <p className="mt-3 text-sm leading-6">{rationale}</p>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-5">
+        <h4 className="text-base font-bold tracking-tight">Câu hỏi và câu trả lời theo tiêu chí</h4>
+        <div className="flex gap-1">
+          {evidence_turns.map(number => (
+            <button key={number} type="button" aria-pressed={current === number} onClick={() => select(id, number)}
+              className="rounded-sm px-2.5 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-burgundy">
+              Câu {number}
+            </button>
+          ))}
+        </div>
+      </div>
+      {turn && (
+        <motion.div key={current} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: reduced ? 0 : 0.22 }} className="mt-3 text-sm leading-6">
+          <p className="mb-1 text-xs font-medium leading-5 text-burgundy">{COUNCIL_EXPERT_BY_ROLE[turn.agent_role].name} hỏi</p>
+          <p className="font-medium">{turn.raw_ai_question}</p>
+          <blockquote className="mt-3 flex items-start gap-3 rounded-sm bg-background p-4 text-muted-foreground">
+            <Quote size={18} aria-hidden="true" className="mt-1 text-primary" />
+            <div>
+              <p className="mb-1 text-xs font-semibold text-burgundy">Sinh viên trả lời</p>
+              <p>{turn.student_answer ?? 'Chưa trả lời'}</p>
+            </div>
+          </blockquote>
+        </motion.div>
+      )}
+      {related.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="text-muted-foreground">Tiêu chí liên quan</span>
+          {related.map(axis => (
+            <button key={axis.id} type="button" onClick={() => select(axis.id, current)}
+              className="editorial-link py-1 font-semibold text-burgundy">{axis.id} · {axis.title}</button>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  )
+}
+
+const specialties = {
+  RESEARCH_AGENT: { title: 'Nội dung', icon: BookOpen },
+  METHOD_AGENT: { title: 'Phương pháp', icon: Microscope },
+  CRITICAL_REVIEWER: { title: 'Lập luận', icon: MessagesSquare },
+}
+
+// Explanatory copy for the fixed example only. Scores and cited turns come from the rubric fixture.
+const answerNotes: Record<string, Partial<Record<Criterion, string>>> = {
+  'sample-1': {
+    D1: 'Em đã nêu rõ mục tiêu dự báo tồn kho, đối tượng là từng sản phẩm và chu kỳ là một tuần. Câu trả lời chưa nêu dữ liệu được thu thập trong bao lâu.',
+  },
+  'sample-2': {
+    D1: 'Em xác định rõ 8 tuần cuối là giai đoạn kiểm thử. Để làm rõ phạm vi dữ liệu, em có thể nêu thêm khoảng thời gian dùng để huấn luyện.',
+    D2: 'Em giải thích được vì sao phải chia theo thời gian để tránh dùng dữ liệu tương lai. Một ví dụ về cách chia sai sẽ làm lập luận thuyết phục hơn.',
+    D3: 'Em nêu mức giảm từ 18% xuống 14% nhưng chưa cho biết đó là chỉ số sai số nào và cách tính. Vì vậy, người nghe chưa thể kiểm chứng mức cải thiện.',
+  },
+  'sample-3': {
+    D4: 'Em trả lời trực tiếp rằng chưa thể khẳng định mô hình dự báo tốt mùa lễ, giải thích lý do và nêu cách kiểm tra tiếp theo.',
+    D5: 'Em nhận ra giới hạn của dữ liệu một năm và đề xuất kiểm thử trên nhiều năm. Em có thể nói rõ sẽ so sánh sai số giữa những mùa lễ nào.',
+  },
+}
+
+function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: number) => void }) {
+  const [index, setIndex] = useState(0)
+  const reduced = useReducedMotion()
+  const expert = COUNCIL_EXPERTS[index]
+  const turn = demoTurns.find(item => item.agent_role === expert.id)
+  const notes = turn ? axes.filter(({ id }) =>
+    demoAssessment.dimensions[id].evidence_turns.includes(turn.turn_index)) : []
+
+  return (
+    <ScrollReveal aria-labelledby="council-title" className="mt-12 border-t border-border-strong pt-8">
+      <div className="grid gap-7 lg:grid-cols-[0.95fr_1.05fr] lg:gap-12">
+        <div className="min-w-0">
+          <p className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-burgundy">
+            <span aria-hidden="true" className="h-0.5 w-7 bg-primary" />Phiên mẫu · DEMO
+          </p>
+          <h2 id="council-title" className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">Góc nhìn hội đồng</h2>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">Chọn chuyên gia để đối chiếu câu trả lời với từng tiêu chí.</p>
+          <div role="group" aria-label="Chọn chuyên gia" className="mt-6 grid max-w-md grid-cols-3 items-start gap-1 sm:gap-3">
+            {COUNCIL_EXPERTS.map((member, i) => {
+              const active = i === index
+              const { title, icon: Icon } = specialties[member.id]
+              return (
+                <button key={member.id} type="button" aria-controls="council-feedback"
+                  aria-pressed={active} aria-label={member.name}
+                  onClick={() => setIndex(i)}
+                  className="group relative flex flex-col items-center gap-3 pb-3 text-[11px] font-semibold sm:text-sm">
+                  <span className={'grid size-12 place-items-center rounded-full border transition-colors duration-200 sm:size-14 ' +
+                    (active ? 'border-btn-primary bg-btn-primary text-primary-foreground shadow-sm' :
+                      'border-border-strong bg-card text-burgundy group-hover:border-primary group-hover:text-primary')}>
+                    <Icon size={23} strokeWidth={1.65} aria-hidden="true" />
+                  </span>
+                  <span className={active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}>
+                    {title}
+                  </span>
+                  {active && <motion.span aria-hidden="true" layoutId="active-council-expert"
+                    transition={{ duration: reduced ? 0 : 0.26, ease: EDITORIAL_EASE }}
+                    className="absolute bottom-0 h-0.5 w-8 bg-primary" />}
+                </button>
+              )
+            })}
+          </div>
+          {turn && (
+            <motion.div key={turn.turn_id} initial={reduced ? false : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: EDITORIAL_EASE }}
+              className="mt-6 border-t pt-5">
+              <p className={label}>Câu {turn.turn_index} · {expert.name}</p>
+              <h3 className="mt-2 text-lg font-semibold leading-snug tracking-tight">{turn.raw_ai_question}</h3>
+              <blockquote className="mt-4 rounded-sm border-l-2 border-primary bg-card px-5 py-4 text-sm leading-6">
+                <p className="mb-1.5 text-xs font-semibold text-burgundy">Câu trả lời của sinh viên</p>
+                {turn.student_answer ?? 'Chưa trả lời'}
+              </blockquote>
+            </motion.div>
+          )}
+        </div>
+        <div id="council-feedback" aria-live="polite" className="min-w-0 lg:border-l lg:pl-10">
+          <motion.div key={expert.id} initial={reduced ? false : { y: 6, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }} transition={{ duration: reduced ? 0 : 0.3, ease: EDITORIAL_EASE }}>
+            <h3 className="text-xl font-bold tracking-tight">Vì sao có số điểm này?</h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Điểm của từng tiêu chí trong phiên mẫu. Chọn tiêu chí để đối chiếu trên radar.
+            </p>
+            {turn && notes.length ? (
+              <div className="mt-4 divide-y border-t">
+                {notes.map(({ id }) => {
+                  const { score, evidence_turns, rationale } = demoAssessment.dimensions[id]
+                  const explanation = answerNotes[turn.turn_id]?.[id]
+                  return (
+                    <section key={id} className="py-4">
+                      <h4>
+                        <button type="button" onClick={() => onEvidence(id, turn.turn_index)}
+                          aria-label={'Xem minh chứng ' + id + ' cho câu ' + turn.turn_index}
+                          className="group flex w-full items-center gap-2 text-left text-sm font-semibold transition-colors hover:text-primary">
+                          <span className="text-xs font-bold text-primary">{id}</span>
+                          <span className="flex-1">{names[id]}</span>
+                          <span className="shrink-0 text-lg tabular-nums text-burgundy">
+                            {score}<span className="text-xs font-normal text-muted-foreground"> / 4</span>
+                          </span>
+                          <ArrowUpRight size={15} aria-hidden="true" className="text-burgundy transition-transform motion-safe:group-hover:-translate-y-0.5" />
+                        </button>
+                      </h4>
+                      <p className="mt-1.5 text-sm leading-6">{explanation ?? rationale}</p>
+                      {evidence_turns.length > 1 && (
+                        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                          Điểm {id} dựa trên cả câu {evidence_turns.join(' và câu ')}.
+                        </p>
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
+            ) : <p className="mt-4 text-sm text-muted-foreground">Chưa có nhận xét cho câu trả lời này.</p>}
+          </motion.div>
+        </div>
+      </div>
+    </ScrollReveal>
+  )
+}
+
+function RubricExample() {
+  const [selected, setSelected] = useState<Criterion>('D3')
+  const [current, setCurrent] = useState(demoAssessment.dimensions.D3.evidence_turns[0])
+  function select(id: Criterion, turn = demoAssessment.dimensions[id].evidence_turns[0]) {
+    setSelected(id)
+    setCurrent(turn)
+  }
+  function showEvidence(id: Criterion, turn?: number) {
+    select(id, turn)
+    const panel = document.getElementById('criterion-detail')
+    panel?.focus({ preventScroll: true })
+    panel?.scrollIntoView({ block: 'start' })
+  }
+  return (
+    <>
+      <Overview onEvidence={showEvidence} />
+      <ScrollReveal id="rubric" delay={0.12} className="mt-9">
+        <Card className="grid shadow-[0_16px_42px_-30px_rgba(64,12,22,0.4)] lg:grid-cols-[0.95fr_1.05fr] dark:shadow-black/40">
+          <div className="min-w-0 border-b bg-[radial-gradient(ellipse_at_center,var(--adc-mesh-rose),transparent_72%)] py-6 sm:px-5 lg:border-r lg:border-b-0">
+            <div className="mb-5 text-center">
+              <h2 className={heading}>Đánh giá theo tiêu chí</h2>
+              <p className="mt-2 px-3 text-xs leading-5 text-muted-foreground">Rubric 3 · Chọn tiêu chí để xem câu hỏi và câu trả lời</p>
+            </div>
+            <Radar selected={selected} select={select} />
+          </div>
+          <div id="criterion-detail" tabIndex={-1} aria-live="polite" className="flex min-w-0 flex-col justify-between gap-5 p-5 sm:p-7 lg:p-8">
+            <Evidence key={selected} id={selected} current={current} select={select} />
+            <a href="#transcript" className="editorial-link w-fit text-sm font-semibold text-primary">
+              Xem lịch sử hỏi đáp <ArrowDownRight size={16} aria-hidden="true" />
+            </a>
+          </div>
+        </Card>
+      </ScrollReveal>
+      <CouncilFeedback onEvidence={showEvidence} />
+    </>
+  )
+}
+
+function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
+  const [expanded, setExpanded] = useState(true)
+  const answerId = useId()
+  return (
+    <li className="grid gap-y-2 py-6 [overflow-wrap:anywhere] lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-x-8">
+      <p className="text-xs font-medium leading-5 text-muted-foreground lg:row-span-2">
+        <span className="mr-2 font-semibold text-burgundy lg:mb-1 lg:block">Câu {turn.turn_index}</span>
+        {COUNCIL_EXPERT_BY_ROLE[turn.agent_role].name}
+      </p>
+      <p>
+        <button type="button" aria-expanded={expanded} aria-controls={answerId}
+          onClick={() => setExpanded(open => !open)}
+          className="flex w-full items-start justify-between gap-4 text-left font-medium whitespace-pre-wrap transition-colors hover:text-primary">
+          {turn.raw_ai_question}
+          <ChevronDown aria-hidden="true" size={18} className={'mt-1 text-burgundy transition-transform ' + (expanded ? 'rotate-180' : '')} />
+        </button>
+      </p>
+      <div id={answerId} hidden={!expanded} className="mt-1 max-w-[80ch] border-l-2 pl-4 text-sm leading-6 text-muted-foreground">
+        <strong className="text-xs font-semibold">Sinh viên {turn.input_mode && '· ' + turn.input_mode}</strong>
+        <p className="mt-1 whitespace-pre-wrap">{turn.student_answer ?? 'Chưa trả lời'}</p>
+      </div>
+    </li>
+  )
+}
+
+function SessionResult({ id, example }: { id: string | null; example: boolean }) {
+  const [session, setSession] = useState<Transcript>()
+  const [error, setError] = useState(false)
+  const [empty, setEmpty] = useState(example)
+
+  useEffect(() => {
+    if (example) return
+    let active = true
+    const api = createApi('STUDENT', { mode: 'mock' })
+    async function load() {
+      try {
+        const selected = id ?? (await api.getRecentSessions())
+          .filter(item => item.status === 'COMPLETED' && !isHistoryExample(item.thesis_id))
+          .sort((a, b) => Date.parse(b.ended_at!) - Date.parse(a.ended_at!))[0]?.session_id
+        if (!active) return
+        if (!selected) {
+          setEmpty(true)
+          return
+        }
+        const transcript = await api.getSession(selected)
+        if (active) setSession(transcript)
+      } catch {
+        if (active) setError(true)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [id, example])
+
+  if (error) return <><ReportTitle /><p role="alert">Không tìm thấy phiên phản biện. Hãy kiểm tra lại liên kết hoặc mở phiên gần đây.</p></>
+  if (!empty && !session) return <><ReportTitle /><p role="status">Đang tải kết quả…</p></>
+  if (session && session.status !== 'COMPLETED') return (
+    <><ReportTitle /><p>Phiên này chưa có kết quả. <Link to={'/defense/' + session.session_id} className="editorial-link text-primary">Xem phiên</Link></p></>
+  )
+  const turns = session?.turns ?? demoTurns
+  return (
+    <>
+      {session ? <>
+        <ReportTitle />
+        <p className="mt-5 text-base leading-7">
+          {isHistoryExample(session.thesis_id)
+            ? 'Lịch sử hỏi đáp bên dưới thuộc phiên mẫu đã chọn. Phiên mẫu này chưa có đánh giá.'
+            : 'Chưa có đánh giá cho phiên này. Bạn có thể xem lại từng câu hỏi và câu trả lời bên dưới.'}
+        </p>
+        <Link
+          className="editorial-link mt-4 text-sm font-semibold text-primary"
+          to={'/result?example=rubric&from=' + encodeURIComponent(session.session_id)}
+        >
+          Xem ví dụ chấm điểm một phiên khác <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      </> : <RubricExample />}
+      <ScrollReveal id="transcript" tabIndex={-1} viewport={{ once: true, amount: 'some' }} className="mt-12 border-t border-border-strong pt-7">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className={heading}>Lịch sử hỏi đáp</h2>
+          <p className="text-xs text-muted-foreground">
+            {session ? new Date(session.started_at).toLocaleString('vi-VN') : 'Phiên mẫu'} · {turns.length} lượt
+          </p>
+        </div>
+        <ol className="mt-4 divide-y border-y">
+          {[...turns].sort((a,b) => a.turn_index - b.turn_index).map(turn => (
+            <TranscriptEntry key={turn.turn_id} turn={turn} />
+          ))}
+        </ol>
+        {session && <Link className="editorial-link mt-6 text-sm font-semibold text-primary" to={'/defense/' + session.session_id}>Xem lại phiên <ArrowRight size={16} aria-hidden="true" /></Link>}
+      </ScrollReveal>
+    </>
+  )
+}
+
+export function StudentResultPage({ id, example }: { id: string | null; example: boolean }) {
+  return (
+    <article className="relative isolate mx-auto max-w-6xl">
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 opacity-50 [mask-image:radial-gradient(ellipse_at_38%_45%,black_10%,transparent_72%)]">
+        <HeroAmbientMesh />
+      </div>
+      <SessionResult key={example ? "example:rubric" : "session:" + id} id={id} example={example} />
+      <Link to="/" className="editorial-link mt-8 text-sm font-semibold text-primary"><ArrowLeft size={16} aria-hidden="true" /> Về trang tải tài liệu</Link>
+    </article>
+  )
+}

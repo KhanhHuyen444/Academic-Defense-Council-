@@ -49,7 +49,7 @@ async function open(t) {
 const send=p=>button(p,'Gửi câu trả lời')
 const end=p=>button(p,'Kết thúc phiên phản biện')
 const confirmEnd=p=>button(p,'Xác nhận kết thúc')
-const mic=p=>button(p,'Mic (V1 Stub)')
+const mic=p=>button(p,'Mic mô phỏng')
 const box=p=>p.locator('textarea')
 const twice=b=>b.evaluate(el=>{el.click();el.click()})
 const turns=p=>p.locator('ol > li')
@@ -102,11 +102,12 @@ async function visit(t, fault='', spyVoice=false) {
   return p
 }
 
-test('Upload → one opening question, three agents, mock citation, F5',async t=>{
+test('Upload → one opening question, three agents, no citation, F5',async t=>{
   const p=await open(t)
   await picker(p).setInputFiles(pdf)
   await title(p).fill('DEMO')
   await button(p,'Tải lên').click()
+  await p.getByRole('checkbox',{name:/Tôi xác nhận đề tài/}).check()
   await begin(p).click()
   await box(p).waitFor()
   const s=await row(p)
@@ -115,10 +116,11 @@ test('Upload → one opening question, three agents, mock citation, F5',async t=
   assert.deepEqual((await data(p)).sessions,[s])
   assert.equal(s.turns.length,1)
   assert.equal(await p.locator('main ul li').count(),3)
-  assert.match(await p.locator('li[aria-current=true]').innerText(),/RESEARCH_AGENT/)
-  const [citation]=await p.evaluate(async()=>(await import('/src/services/api.ts')).demoCitations())
-  assert.equal(await p.locator('blockquote p').textContent(),citation.snippet)
-  assert.ok((await p.locator('blockquote').innerText()).includes('DEMO · Trang '+citation.page_number))
+  assert.equal(await p.locator('li[aria-current=true]').getAttribute('data-agent'),'RESEARCH_AGENT')
+  assert.equal(await p.locator('label[for=answer]').innerText(),'Câu trả lời')
+  assert.equal(await mic(p).locator('svg').count(),1)
+  assert.equal(await p.locator('ol article details, ol blockquote').count(),0)
+  assert.doesNotMatch(await p.locator('ol').innerText(), /trích dẫn/i)
 })
 
 test('Invalid and absent IDs, corrupt storage and return link',async t=>{
@@ -151,22 +153,24 @@ test('CHAT validation, duplicate clicks, ordered answers and agent changes survi
     assert.ok(await end(p).isDisabled())
     await turns(p).nth(i+1).waitFor()
     assert.equal(await box(p).inputValue(),'')
-    assert.ok((await p.locator('li[aria-current=true]').innerText()).includes(['METHOD_AGENT','CRITICAL_REVIEWER'][i]))
+    assert.equal(await box(p).getAttribute('aria-describedby'), 'current-question limit')
+    assert.equal(await turns(p).nth(i+1).locator('#current-question').count(), 1)
+    assert.equal(await p.locator('li[aria-current=true]').getAttribute('data-agent'),['METHOD_AGENT','CRITICAL_REVIEWER'][i])
   }
   assert.equal(await calls(p,'submitTurn'),2)
   await p.reload()
   await box(p).waitFor()
   const view=await p.evaluate(async id=>(await import('/src/services/api.ts')).createApi('STUDENT').getSession(id),(await row(p)).id)
-  assert.deepEqual(await p.locator('ol li > p:first-of-type').allTextContents(),view.turns.map(q=>q.raw_ai_question))
+  assert.deepEqual(await p.locator('ol li > article > p:first-of-type').allTextContents(),view.turns.map(q=>q.raw_ai_question.replace('[DEMO] ','')))
   assert.deepEqual(await p.locator('ol strong + p').allTextContents(),answers)
-  assert.equal(await p.locator('blockquote').count(),3)
+  assert.equal(await p.locator('ol article details, ol blockquote').count(),0)
   assert.ok(view.turns.every(q=>!q.evidence_chunks.length))
   assert.equal(view.turns[0].input_mode,'CHAT')
 })
 
 test('VoiceBar props, append, edit, delayed callback, clear to CHAT',async t=>{
   const p=await visit(t,'',true)
-  assert.equal(await p.evaluate(()=>globalThis.voice.latestAiText),await p.locator('ol li > p').first().textContent())
+  assert.equal(await p.evaluate(()=>globalThis.voice.latestAiText),'[DEMO] '+await p.locator('ol li > article > p').first().textContent())
   await box(p).fill('Nháp')
   await mic(p).click()
   const text=await box(p).inputValue()
@@ -196,7 +200,7 @@ test('Stale turn reconciles without overwriting saved answer or transferring dra
   },await row(p))
   await send(p).click()
   await turns(p).nth(1).waitFor()
-  assert.equal(await p.locator('details p').textContent(),'Nháp')
+  assert.equal(await p.locator('details > p').textContent(),'Nháp')
   assert.equal(await box(p).inputValue(),'')
   assert.equal(await p.locator('ol strong + p').textContent(),'Đã lưu')
   assert.equal(await calls(p,'getSession'),2)
@@ -278,14 +282,78 @@ for(const role of [true,false]) test('Leave during Submit, change role = '+role,
   }
 })
 
-test('Long transcript fits six viewport widths',async t=>{
+test('Long transcript fits seven viewport widths',async t=>{
   const p=await visit(t)
   await box(p).fill('A'.repeat(10000))
   await send(p).click()
   await turns(p).nth(1).waitFor()
-  for(const width of [320,390,768,1024,1280,1440]){
+  for(const width of [320,390,768,1024,1280,1440,1920]){
     await p.setViewportSize({width,height:820})
-    assert.ok(await p.evaluate(()=>[globalThis.document.documentElement,globalThis.document.querySelector('ol')]
+    assert.ok(await p.evaluate(()=>[globalThis.document.documentElement,globalThis.document.querySelector('main'),globalThis.document.querySelector('ol')]
       .every(el=>el.scrollWidth<=el.clientWidth)),String(width))
   }
+})
+
+test('Result links a completed session to its transcript and a separate DEMO example', async t => {
+  const p = await visit(t)
+  const id = (await row(p)).id
+  await box(p).fill('Trả lời thử nghiệm')
+  await send(p).click()
+  await turns(p).nth(1).waitFor()
+  const questions = (await p.locator('ol li > article > p:first-of-type').allTextContents()).map(text=>'[DEMO] '+text)
+  await end(p).click()
+  await confirmEnd(p).click()
+  await p.getByRole('link', {name:'Xem kết quả'}).click()
+  await p.waitForURL(base+'result?sessionId='+id)
+  for (const path of [null, 'result']) {
+    if (path) await p.goto(base+path)
+    await p.getByText(/Chưa có đánh giá cho phiên này/).waitFor()
+    assert.equal(await p.locator('dl dt, #rubric, #council-title').count(),0)
+    await p.getByText('DEMO',{exact:true}).waitFor()
+    assert.deepEqual(await p.locator('ol li > p:nth-child(2)').allTextContents(),questions)
+    await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
+    await p.getByText('Chưa trả lời',{exact:true}).waitFor()
+    await p.setViewportSize({width:320,height:800})
+    assert.ok(await p.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth))
+  }
+  await p.reload()
+  await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
+  await p.getByRole('link',{name:/Xem ví dụ chấm điểm/}).click()
+  await p.waitForURL(base+'result?example=rubric')
+  await p.getByText('3/4',{exact:true}).waitFor()
+  assert.equal(await p.getByText('Trả lời thử nghiệm',{exact:true}).count(),0)
+  assert.equal(await p.locator('dl dt').count(),5)
+  for (const name of ['Điểm mạnh','Điểm cần cải thiện','Nhận xét hệ thống'])
+    await p.getByRole('heading',{name}).waitFor()
+  await p.goBack()
+  await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
+  for (const suffix of ['&sessionId='+id, '&example=rubric']) {
+    await p.goto(base+'result?sessionId='+id+suffix)
+    await p.getByRole('alert').waitFor()
+    assert.equal(await p.locator('#rubric, #transcript').count(),0)
+  }
+})
+
+test('Result displays the standalone demo and protects active and missing sessions', async t => {
+  const p = await open(t)
+  await p.goto(base+'result')
+  await p.getByText('3/4',{exact:true}).waitFor()
+  assert.equal(await turns(p).count(),3)
+  assert.equal(await p.locator('dl dt').count(),5)
+  assert.equal(await data(p),null)
+  for (const theme of ['light','dark']) {
+    if (theme === 'dark') await button(p,'Chuyển sang nền tối').click()
+    assert.equal(await p.locator('html').getAttribute('data-theme'),theme)
+    for (const width of [320,390,768,1024,1280,1440,1920]) {
+      await p.setViewportSize({width,height:850})
+      assert.ok(await p.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    }
+  }
+  const session = await seed(p)
+  await p.goto(base+'result?sessionId='+session.session_id)
+  await p.getByText(/Phiên này chưa có kết quả/).waitFor()
+  assert.equal(await p.locator('dl').count(),0)
+  await p.goto(base+'result?sessionId=bad')
+  await p.getByRole('alert').waitFor()
+  assert.equal(await p.locator('dl').count(),0)
 })

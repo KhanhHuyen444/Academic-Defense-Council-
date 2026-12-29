@@ -46,6 +46,18 @@ async function validateUpload(file: File, title: string) {
   if (await file.slice(0, 5).text() !== '%PDF-') throw new ApiError('INVALID_PDF')
 }
 
+async function readPageCount(file: File): Promise<number | null> {
+  try {
+    const { PDFDocument } = await import('pdf-lib')
+    const pdf = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false })
+    const count = pdf.getPageCount()
+    return Number.isSafeInteger(count) && count > 0 ? count : null
+  } catch {
+    // Unreadable or encrypted files have no reliable page count.
+    return null
+  }
+}
+
 function status(doc: Doc, now: number): DocumentStatus {
   if (now < doc.processing) return 'UPLOADED'
   if (now < doc.finish) return 'PROCESSING'
@@ -101,11 +113,12 @@ export function createMockApi(role: () => UserRole, options: MockOptions): MockA
           await progress?.(p)
           await wait(latencyMs / 2)
         }
+        const total_pages = await readPageCount(body.file)
         authorize()
         const data = storage.read()
         const thesis_id = crypto.randomUUID()
         const start = now()
-        data.docs.push({ id: thesis_id, processing: start + Math.floor(processingMs / 4),
+        data.docs.push({ id: thesis_id, total_pages, processing: start + Math.floor(processingMs / 4),
           finish: start + processingMs, failed: failProcessing })
         storage.save(data)
         // A UI observer cannot undo the completed write or trigger a second upload.
@@ -119,7 +132,7 @@ export function createMockApi(role: () => UserRole, options: MockOptions): MockA
         const doc = storage.read().docs.find(d => d.id === thesis_id)
         if (!doc) throw new ApiError('DOCUMENT_NOT_FOUND')
         const phase = status(doc, now())
-        return { thesis_id, status: phase, total_pages: phase === 'READY' ? 1 : null,
+        return { thesis_id, status: phase, total_pages: phase === 'READY' ? doc.total_pages ?? null : null,
           domain_context: phase === 'READY' ? demoContext(thesis_id) : null }
       })
     },

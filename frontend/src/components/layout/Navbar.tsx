@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { DefenseLogo } from '@/components/brand/DefenseLogo'
 import { EDITORIAL_EASE } from '@/components/motion/EditorialMotion'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ const roles = [
   { value: 'LECTURER', label: 'Giảng viên', home: '/lecturer' },
 ] as const
 
-type NavKey = 'home' | 'documents' | 'lecturer' | 'result' | 'voice-test'
+type NavKey = 'home' | 'documents' | 'history' | 'lecturer' | 'result' | 'voice-test'
 
 export function Navbar() {
   const { role, setRole } = useRole()
@@ -52,6 +52,7 @@ export function Navbar() {
   }, [role, location.pathname, location.hash])
 
   const activeKey: NavKey | null = (() => {
+    if (role === 'STUDENT' && matchPath('/history', location.pathname)) return 'history'
     if (location.pathname === '/result') return 'result'
     if (location.pathname === '/voice-test') return 'voice-test'
     if (role === 'LECTURER' && location.pathname === '/lecturer') return 'lecturer'
@@ -68,6 +69,7 @@ export function Navbar() {
       ? [
           { key: 'home', to: '/', label: 'Trang chủ' },
           { key: 'documents', to: '/#tai-lieu-luyen-tap', label: 'Tài liệu' },
+          { key: 'history', to: '/history', label: 'Lịch sử' },
           { key: 'result', to: '/result', label: 'Kết quả' },
           { key: 'voice-test', to: '/voice-test', label: 'Kiểm tra mic' },
         ]
@@ -117,7 +119,7 @@ export function Navbar() {
       transition={{ duration: reduced ? 0 : 0.45, ease: EDITORIAL_EASE }}
       className="sticky top-0 z-40 border-b border-foreground/10 bg-[#FAF7F2]/78 backdrop-blur-md backdrop-saturate-150 transition-colors duration-250 dark:border-white/10 dark:bg-[#191315]/78"
     >
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-8">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center sm:justify-between gap-x-4 gap-y-2 px-5 sm:px-8">
         <Link
           to={role === 'STUDENT' ? '/' : '/lecturer'}
           onClick={e => {
@@ -143,7 +145,10 @@ export function Navbar() {
 
         <nav
           aria-label="Điều hướng chính"
-          className="order-last flex w-full flex-wrap justify-center gap-x-3 gap-y-1 border-t border-border/70 sm:gap-7 lg:order-none lg:w-auto lg:border-t-0"
+          className={cn(
+            'order-last flex w-full flex-wrap justify-center gap-x-3 gap-y-1 border-t border-border/70 sm:gap-7 lg:order-none lg:w-auto lg:border-t-0',
+            role === 'STUDENT' && 'max-[360px]:gap-x-1.5 lg:max-xl:gap-x-5',
+          )}
         >
           {navItems.map(item => {
             const isActive = activeKey === item.key
@@ -179,7 +184,7 @@ export function Navbar() {
             onClick={toggleTheme}
             aria-label={isDark ? 'Chuyển sang nền sáng' : 'Chuyển sang nền tối'}
             title={isDark ? 'Nền sáng' : 'Nền tối'}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-background/80 px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-muted sm:px-2.5"
+            className="inline-flex min-h-9 min-w-9 justify-center cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-background/80 px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-muted sm:px-2.5"
           >
             {isDark ? (
               <Sun size={14} aria-hidden="true" className="text-primary" />
@@ -205,7 +210,7 @@ export function Navbar() {
                     navigate(home)
                   }}
                   className={cn(
-                    'relative overflow-hidden rounded-[2px] px-2.5 py-1.5 text-xs font-medium sm:px-3.5 sm:text-xs',
+                    'relative min-h-8 overflow-hidden rounded-[2px] px-2.5 py-1.5 text-xs font-medium sm:px-3.5 sm:text-xs',
                     active
                       ? 'bg-transparent text-background enabled:hover:bg-transparent'
                       : 'bg-transparent text-muted-foreground enabled:hover:bg-muted enabled:hover:text-foreground',

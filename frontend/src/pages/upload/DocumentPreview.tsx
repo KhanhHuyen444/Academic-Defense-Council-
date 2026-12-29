@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { ArrowRight, CheckCircle2, CircleAlert, Clock3 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, CheckCircle2, CircleAlert, LoaderCircle, FileText } from 'lucide-react'
 import { motion } from 'motion/react'
 import { EDITORIAL_EASE } from '@/components/motion/EditorialMotion'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { Api, DocumentInfo } from '@/services/api'
 import { uploadError } from './uploadErrors'
@@ -11,12 +12,11 @@ function Context({ info }: { info: DocumentInfo }) {
   const details = [
     ['Lĩnh vực', context?.field],
     ['Chủ đề', context?.topic],
-    ['Công nghệ', context?.technologies.filter(t => t.trim()).join(', ')],
+    ['Công nghệ', context?.technologies.filter(t => t.trim())],
     ['Phương pháp', context?.methodology],
-    ['Mục tiêu', context?.key_objectives.filter(t => t.trim()).join(' · ')],
+    ['Mục tiêu', context?.key_objectives.filter(t => t.trim())],
     ['Tóm tắt', context?.summary],
-    ['Số trang', info.total_pages?.toString()],
-  ].filter(([, value]) => value?.trim())
+  ].filter(([, value]) => Array.isArray(value) ? value.length : value?.trim())
 
   return (
     <motion.section
@@ -26,9 +26,12 @@ function Context({ info }: { info: DocumentInfo }) {
       className="mt-6 border-t border-border pt-6"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-base font-semibold tracking-tight text-foreground">Thông tin luận văn</h3>
+        <h3 className="text-lg font-semibold tracking-tight text-foreground">Thông tin luận văn</h3>
       </div>
-      <p className="mt-1.5 text-sm text-muted-foreground">
+      <p className="mt-2 text-sm text-muted-foreground">
+        <span>Số trang</span> · <strong className="text-foreground">{info.total_pages ?? 'Chưa xác định'}</strong>
+      </p>
+      <p className="mt-2 text-sm leading-6 text-burgundy">
         Dữ liệu DEMO minh họa, không trích xuất từ tệp PDF.
       </p>
       {!context && <p className="mt-4 text-sm text-foreground">Chưa có thông tin chuyên ngành.</p>}
@@ -38,9 +41,19 @@ function Context({ info }: { info: DocumentInfo }) {
       {!!details.length && (
         <dl className="mt-5 divide-y divide-border/70 border-y border-border/70 text-sm leading-6">
           {details.map(([label, value]) => (
-            <div className="grid gap-x-5 gap-y-1 py-3 sm:grid-cols-[7.5rem_1fr]" key={label}>
+            <div className="grid gap-x-5 gap-y-1 py-3 sm:grid-cols-[7.5rem_1fr]" key={String(label)}>
               <dt className="font-medium text-muted-foreground">{label}</dt>
-              <dd className="text-foreground [overflow-wrap:anywhere]">{value}</dd>
+              <dd className="text-foreground [overflow-wrap:anywhere]">
+                {Array.isArray(value) ? label === 'Công nghệ' ? (
+                  <div className="flex flex-wrap gap-2">
+                    {value.map((tech, i) => <Badge variant="secondary" key={i}>{tech}</Badge>)}
+                  </div>
+                ) : (
+                  <ul className="list-disc pl-4 marker:text-primary">
+                    {value.map((goal, i) => <li key={i}>{goal}</li>)}
+                  </ul>
+                ) : value}
+              </dd>
             </div>
           ))}
         </dl>
@@ -60,6 +73,9 @@ interface Props {
   api: Api
   id: string
   busy: boolean
+  selection?: { title: string; file: string }
+  confirmed: boolean
+  onConfirm: (value: boolean) => void
   onStart: () => void
   onReplace: () => void
   onReadyChange?: (ready: boolean) => void
@@ -69,10 +85,14 @@ export function DocumentPreview({
   api,
   id,
   busy,
+  selection,
+  confirmed,
+  onConfirm,
   onStart,
   onReplace,
   onReadyChange,
 }: Props) {
+  const review = useRef<HTMLDivElement>(null)
   const [info, setInfo] = useState<DocumentInfo>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -103,7 +123,7 @@ export function DocumentPreview({
 
   const ready = info?.status === 'READY'
   const failed = info?.status === 'FAILED'
-  const Icon = ready ? CheckCircle2 : failed ? CircleAlert : Clock3
+  const Icon = ready ? CheckCircle2 : failed || error ? CircleAlert : LoaderCircle
 
   return (
     <motion.div
@@ -112,6 +132,13 @@ export function DocumentPreview({
       exit={{ opacity: 0, y: -6 }}
       transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
     >
+      <div ref={review} tabIndex={-1} className="mb-5 flex items-start gap-3 rounded-sm bg-background p-4">
+        <FileText size={21} className="text-primary" aria-hidden="true" />
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <h3 className="font-semibold leading-snug">{selection?.title || 'Tài liệu đã tải lên'}</h3>
+          {selection && <p className="mt-1 text-xs leading-5 text-muted-foreground">{selection.file}</p>}
+        </div>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p
           role="status"
@@ -120,8 +147,8 @@ export function DocumentPreview({
             (ready ? 'text-emerald-800 dark:text-emerald-400' : failed ? 'text-primary' : 'text-foreground')
           }
         >
-          <Icon size={19} aria-hidden="true" />
-          <span>{info ? labels[info.status] : 'Đang kiểm tra tài liệu…'}</span>
+          <Icon className={!ready && !failed && !error ? "motion-safe:animate-spin" : undefined} size={19} aria-hidden="true" />
+          <span>{error ? 'Chưa xác định được trạng thái' : info ? labels[info.status] : 'Đang kiểm tra tài liệu…'}</span>
         </p>
         <span className="font-mono text-[11px] text-muted-foreground">
           ID {id.slice(0, 8)}
@@ -129,12 +156,12 @@ export function DocumentPreview({
       </div>
 
       {error && (
-        <div className="mt-4 rounded-sm border border-primary/30 bg-[#FAF0F1] p-4 text-sm dark:bg-[#3A161D]">
+        <div className="mt-4 rounded-sm border border-primary/30 bg-background p-4 text-sm">
           <p role="alert" className="font-medium text-primary">
             {error}
           </p>
           <Button
-            className="mt-3 bg-foreground text-primary-foreground enabled:hover:bg-foreground/90"
+            className="mt-3"
             onClick={() => {
               setError('')
               setAttempt(n => n + 1)
@@ -145,7 +172,31 @@ export function DocumentPreview({
         </div>
       )}
 
-      {ready && <Context info={info} />}
+      {ready && (
+        <>
+          <Context info={info} />
+          <div className="mt-5 rounded-sm border border-border bg-background p-4">
+            <label className="flex cursor-pointer items-start gap-3 text-sm font-semibold leading-6">
+              <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-btn-primary"
+                checked={confirmed} disabled={busy} onChange={event => onConfirm(event.target.checked)} />
+              Tôi xác nhận đề tài cho phiên luyện tập
+            </label>
+            <p className="mt-1 pl-8 text-xs leading-5 text-muted-foreground">
+              {info.domain_context ? 'Phiên này sử dụng thông tin mẫu ở trên.' : 'Chưa có dữ liệu chuyên ngành. Phiên này chỉ dùng câu hỏi mẫu.'}
+            </p>
+            {confirmed && (
+              <button type="button" disabled={busy} className="editorial-link mt-2 ml-8 text-sm font-medium text-primary"
+                onClick={() => {
+                  onConfirm(false)
+                  review.current?.focus({ preventScroll: true })
+                  review.current?.scrollIntoView({ block: 'start' })
+                }}>
+                Quay lại kiểm tra
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
         <Button
@@ -155,13 +206,13 @@ export function DocumentPreview({
         >
           Chọn tài liệu khác
         </Button>
-        <Button disabled={!ready || busy} onClick={onStart} className="px-5">
+        <Button loading={busy} disabled={!ready || !confirmed} onClick={onStart} className="px-5">
           <span>{busy ? 'Đang tạo phiên…' : 'Bắt đầu phản biện'}</span>
-          <ArrowRight
+          {!busy && <ArrowRight
             size={16}
             aria-hidden="true"
             className="transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5"
-          />
+          />}
         </Button>
       </div>
     </motion.div>
