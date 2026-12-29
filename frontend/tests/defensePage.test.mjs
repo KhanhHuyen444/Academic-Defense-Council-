@@ -307,19 +307,31 @@ test('Result links a completed session to its transcript and a separate DEMO exa
   await p.waitForURL(base+'result?sessionId='+id)
   for (const path of [null, 'result']) {
     if (path) await p.goto(base+path)
-    await p.locator('dl').waitFor()
-    assert.equal(await p.locator('dl dt').count(),5)
+    await p.getByText(/Chưa có đánh giá cho phiên này/).waitFor()
+    assert.equal(await p.locator('dl dt, #rubric, #council-title').count(),0)
     await p.getByText('DEMO',{exact:true}).waitFor()
     assert.deepEqual(await p.locator('ol li > p:nth-child(2)').allTextContents(),questions)
     await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
     await p.getByText('Chưa trả lời',{exact:true}).waitFor()
-    for (const name of ['Điểm mạnh','Điểm cần cải thiện','Nhận xét hệ thống'])
-      await p.getByRole('heading',{name}).waitFor()
     await p.setViewportSize({width:320,height:800})
     assert.ok(await p.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth))
   }
   await p.reload()
   await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
+  await p.getByRole('link',{name:/Xem ví dụ chấm điểm/}).click()
+  await p.waitForURL(base+'result?example=rubric')
+  await p.getByText('3/4',{exact:true}).waitFor()
+  assert.equal(await p.getByText('Trả lời thử nghiệm',{exact:true}).count(),0)
+  assert.equal(await p.locator('dl dt').count(),5)
+  for (const name of ['Điểm mạnh','Điểm cần cải thiện','Nhận xét hệ thống'])
+    await p.getByRole('heading',{name}).waitFor()
+  await p.goBack()
+  await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
+  for (const suffix of ['&sessionId='+id, '&example=rubric']) {
+    await p.goto(base+'result?sessionId='+id+suffix)
+    await p.getByRole('alert').waitFor()
+    assert.equal(await p.locator('#rubric, #transcript').count(),0)
+  }
 })
 
 test('Result displays the standalone demo and protects active and missing sessions', async t => {
