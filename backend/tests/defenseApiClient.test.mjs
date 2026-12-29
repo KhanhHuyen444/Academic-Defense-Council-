@@ -591,3 +591,83 @@ test('HTTP errors preserve httpStatus, allowlisted error.code and deduplicated t
     assert.equal(n, 1);
   }
 });
+
+test('tech_logs.error_code allowlist preserves llm_adapter codes and null, maps unknown/raw secret to UNKNOWN_LLM_ERROR', async () => {
+  const secretRaw = 'google.genai.errors.APIError: api_key=AIzaSecretRawLeak12345';
+  const failCall1 = '50000000-0000-4000-8000-0000000000d1';
+  const failCall2 = '50000000-0000-4000-8000-0000000000d2';
+
+  // 1) Success response with retry attempts: allowlisted code preserved, unknown raw secret mapped to UNKNOWN_LLM_ERROR, null preserved
+  const payload = startPayload();
+  payload.tech_logs = [
+    {
+      call_id: failCall1,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: null,
+      output_tokens: null,
+      latency_ms: 420,
+      phase: 'QUESTION_GENERATION',
+      attempt: 1,
+      status: 'FAILED',
+      error_code: 'SCHEMA_VALIDATION_ERROR',
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'OPENING',
+    },
+    {
+      call_id: failCall2,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: null,
+      output_tokens: null,
+      latency_ms: 510,
+      phase: 'QUESTION_GENERATION',
+      attempt: 2,
+      status: 'FAILED',
+      error_code: secretRaw,
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'OPENING',
+    },
+    { ...payload.tech_logs[0], attempt: 3 },
+  ];
+
+  const ok = await clientWith(async () => Response.json(payload)).startDefense(startRequest());
+  assert.equal(ok.tech_logs.length, 3);
+  assert.equal(ok.tech_logs[0].error_code, 'SCHEMA_VALIDATION_ERROR');
+  assert.equal(ok.tech_logs[1].error_code, 'UNKNOWN_LLM_ERROR');
+  assert.equal(ok.tech_logs[1].call_id, failCall2);
+  assert.equal(ok.tech_logs[1].latency_ms, 510);
+  assert.equal(ok.tech_logs[1].attempt, 2);
+  assert.equal(ok.tech_logs[2].error_code, null);
+  assert.equal(JSON.stringify(ok.tech_logs).includes(secretRaw), false);
+
+  // 2) HTTP error response: unknown error_code in tech_logs also mapped to UNKNOWN_LLM_ERROR
+  const errResp = {
+    error: { code: 'LLM_PROVIDER_ERROR', message: secretRaw },
+    tech_logs: [
+      {
+        call_id: failCall2,
+        model_name: 'gemini-3.5-flash-lite',
+        input_tokens: null,
+        output_tokens: null,
+        latency_ms: 700,
+        phase: 'QUESTION_GENERATION',
+        attempt: 1,
+        status: 'FAILED',
+        error_code: secretRaw,
+        agent_role: 'RESEARCH_AGENT',
+        strategy: 'OPENING',
+      },
+    ],
+  };
+  await assert.rejects(
+    clientWith(async () => new Response(JSON.stringify(errResp), { status: 502 })).startDefense(startRequest()),
+    err => {
+      assert.ok(err instanceof DefenseApiError);
+      assert.equal(err.techLogs.length, 1);
+      assert.equal(err.techLogs[0].error_code, 'UNKNOWN_LLM_ERROR');
+      assert.equal(err.techLogs[0].call_id, failCall2);
+      assert.equal(err.techLogs[0].latency_ms, 700);
+      assert.equal(JSON.stringify(err.techLogs).includes(secretRaw), false);
+      return true;
+    },
+  );
+});

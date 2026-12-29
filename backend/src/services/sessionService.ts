@@ -46,6 +46,7 @@ type Dependencies = {
   resolve?: (rawEnvelope: unknown) => ReturnType<typeof resolveQuestionProvider>;
   reportUnknown?: (sessionId: string) => void;
   onTurnTelemetry?: (event: TurnTelemetryEvent) => void;
+  onTechLogPersistError?: (requestSessionId: string) => void;
 };
 
 function identity(user?: AuthUser) {
@@ -150,6 +151,8 @@ export function createSessionService({
   resolve = rawEnvelope => resolveQuestionProvider(rawEnvelope),
   reportUnknown = id => console.error('Session commit requires reconciliation', id),
   onTurnTelemetry,
+  onTechLogPersistError = requestSessionId =>
+    console.error('Technical log standalone persistence failed', requestSessionId),
 }: Dependencies = {}) {
   function emitTelemetry(event: TurnTelemetryEvent) {
     if (!onTurnTelemetry) return;
@@ -205,7 +208,7 @@ export function createSessionService({
           requestSessionId: id,
           generatedTurnIndex: 1,
           resultUsed: false,
-        });
+        }, onTechLogPersistError);
       }
       throw error;
     }
@@ -266,7 +269,7 @@ export function createSessionService({
           requestSessionId: id,
           generatedTurnIndex: 1,
           resultUsed: unknownCommit ? null : false,
-        });
+        }, onTechLogPersistError);
       }
       throw error;
     }
@@ -307,7 +310,7 @@ export function createSessionService({
           answeredTurnIndex,
           generatedTurnIndex,
           resultUsed: false,
-        });
+        }, onTechLogPersistError);
       }
       throw error;
     }
@@ -394,7 +397,7 @@ export function createSessionService({
           answeredTurnIndex,
           generatedTurnIndex,
           resultUsed: unknownCommit ? null : false,
-        });
+        }, onTechLogPersistError);
       }
       throw error;
     }

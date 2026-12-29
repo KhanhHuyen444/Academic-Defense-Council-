@@ -5,7 +5,12 @@ import { AiQuestionProvider } from '../dist/providers/aiQuestionProvider.js';
 import { MockQuestionProvider } from '../dist/providers/mockQuestionProvider.js';
 import { createOpeningProvider, resolveQuestionProvider } from '../dist/providers/providerResolver.js';
 import { createSessionService } from '../dist/services/sessionService.js';
-import { deduplicateTechLogs, buildTechnicalLogRows } from '../dist/services/technicalLogPersistence.js';
+import {
+  deduplicateTechLogs,
+  buildTechnicalLogRows,
+  persistTechnicalLogsInTx,
+  TechnicalLogPersistenceError,
+} from '../dist/services/technicalLogPersistence.js';
 import { SessionError, SessionMetadataError } from '../dist/types/sessionError.js';
 import { inspectEnvelope, inspectSessionState } from '../dist/utils/sessionStateValidation.js';
 
@@ -315,23 +320,37 @@ function createMemoryDb(hooks = {}) {
         return { count: 1 };
       },
     },
-    technicalLog: {
-      async createMany({ data, skipDuplicates }) {
-        let count = 0;
-        for (const item of data) {
-          const key = item.callId.toLowerCase();
-          if (technicalLogs.has(key)) {
-            if (skipDuplicates) continue;
-            const err = new Error('Unique constraint failed on call_id');
-            err.code = 'P2002';
-            throw err;
-          }
-          technicalLogs.set(key, structuredClone({ ...item, createdAt: nextDate() }));
-          count++;
-        }
-        return { count };
-      },
-    },
+    ...(hooks.omitTechnicalLog
+      ? {}
+      : {
+          technicalLog: {
+            async createMany({ data, skipDuplicates }) {
+              if (hooks.onTechLogCreateError) {
+                const err = hooks.onTechLogCreateError();
+                if (err) throw err;
+              }
+              let count = 0;
+              for (const item of data) {
+                const key = item.callId.toLowerCase();
+                if (technicalLogs.has(key)) {
+                  if (skipDuplicates) continue;
+                  const err = new Error('Unique constraint failed on call_id');
+                  err.code = 'P2002';
+                  throw err;
+                }
+                technicalLogs.set(key, structuredClone({ ...item, createdAt: nextDate() }));
+                count++;
+              }
+              return { count };
+            },
+            async findMany({ where }) {
+              const wanted = new Set((where?.callId?.in ?? []).map(id => id.toLowerCase()));
+              return Array.from(technicalLogs.values())
+                .filter(row => wanted.has(row.callId.toLowerCase()))
+                .map(row => structuredClone(row));
+            },
+          },
+        }),
   };
 
   let txQueue = Promise.resolve();
@@ -824,7 +843,7 @@ test('D3.2.3: retry attempts with nullable tokens and duplicate call_id deduplic
   assert.equal(attempt1.errorType, 'LLM_RATE_LIMIT');
   assert.equal(attempt1.inputTokens, null);
   assert.equal(attempt1.outputTokens, null);
-  assert.equal(attempt1.resultUsed, true);
+  assert.equal(attempt1.resultUsed, false);
   assert.equal(attempt1.turnIndex, 1);
 
   const attempt2 = mem.technicalLogs.get(call1Id);
@@ -1017,4 +1036,246 @@ test('D3.2.3: transaction rollback persists standalone logs with resultUsed=fals
   assert.equal(unknownCls.turnIndex, 1);
   assert.equal(unknownQ.resultUsed, null);
   assert.equal(unknownQ.turnIndex, 2);
+});
+
+test('D3.2.3 review: retry + SESSION_COMMIT_UNKNOWN keeps FAILED=false, SUCCESS=null (not landed) and preserves committed true (landed)', async () => {
+  const retryFailCallId = '50000000-0000-4000-8000-0000000000b1';
+  const retryOkCallId = '50000000-0000-4000-8000-0000000000b2';
+
+  // Case A: Commit did NOT land on Create -> FAILED=false, SUCCESS=null
+  let failCreateAfterCommit = false;
+  const persistErrorsA = [];
+  const memA = createMemoryDb({
+    afterCommitError: () => {
+      if (failCreateAfterCommit) {
+        failCreateAfterCommit = false;
+        const err = new Error('Connection closed');
+        err.code = 'P1017';
+        return err;
+      }
+      return null;
+    },
+  });
+  const clientA = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      const res = buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id);
+      res.tech_log.call_id = retryOkCallId;
+      res.tech_logs = [
+        {
+          call_id: retryFailCallId,
+          model_name: 'gemini-3.5-flash-lite',
+          input_tokens: null,
+          output_tokens: null,
+          latency_ms: 350,
+          phase: 'QUESTION_GENERATION',
+          attempt: 1,
+          status: 'FAILED',
+          error_code: 'LLM_RATE_LIMIT',
+          agent_role: 'RESEARCH_AGENT',
+          strategy: 'OPENING',
+        },
+        { ...res.tech_logs[0], call_id: retryOkCallId, attempt: 2 },
+      ];
+      failCreateAfterCommit = true;
+      return Response.json(res);
+    },
+  });
+  const serviceA = createSessionService({
+    db: memA.db,
+    openingProvider: () => new AiQuestionProvider({ client: clientA }),
+    reportUnknown: () => {},
+    onTechLogPersistError: id => persistErrorsA.push(id),
+  });
+
+  await assert.rejects(serviceA.create({ thesis_id: thesisId }, actor), { code: 'SESSION_COMMIT_UNKNOWN' });
+  assert.equal(persistErrorsA.length, 0);
+  assert.equal(memA.technicalLogs.get(retryFailCallId).resultUsed, false);
+  assert.equal(memA.technicalLogs.get(retryOkCallId).resultUsed, null);
+
+  // Case B: Commit DID land on Create (keepCommitOnAfterCommitError=true) ->
+  // standalone skips duplicates, verifies compatible committed rows, preserves resultUsed=true and sessionId!
+  let failCreateLanded = false;
+  const persistErrorsB = [];
+  const memB = createMemoryDb({
+    keepCommitOnAfterCommitError: true,
+    afterCommitError: () => {
+      if (failCreateLanded) {
+        failCreateLanded = false;
+        const err = new Error('Connection closed after commit');
+        err.code = 'P1017';
+        return err;
+      }
+      return null;
+    },
+  });
+  const clientB = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      const res = buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id);
+      res.tech_log.call_id = retryOkCallId;
+      res.tech_logs = [
+        {
+          call_id: retryFailCallId,
+          model_name: 'gemini-3.5-flash-lite',
+          input_tokens: null,
+          output_tokens: null,
+          latency_ms: 350,
+          phase: 'QUESTION_GENERATION',
+          attempt: 1,
+          status: 'FAILED',
+          error_code: 'LLM_RATE_LIMIT',
+          agent_role: 'RESEARCH_AGENT',
+          strategy: 'OPENING',
+        },
+        { ...res.tech_logs[0], call_id: retryOkCallId, attempt: 2 },
+      ];
+      failCreateLanded = true;
+      return Response.json(res);
+    },
+  });
+  const serviceB = createSessionService({
+    db: memB.db,
+    openingProvider: () => new AiQuestionProvider({ client: clientB }),
+    reportUnknown: () => {},
+    onTechLogPersistError: id => persistErrorsB.push(id),
+  });
+
+  await assert.rejects(serviceB.create({ thesis_id: thesisId }, actor), { code: 'SESSION_COMMIT_UNKNOWN' });
+  assert.equal(persistErrorsB.length, 0);
+  const committedFail = memB.technicalLogs.get(retryFailCallId);
+  const committedOk = memB.technicalLogs.get(retryOkCallId);
+  assert.equal(committedFail.resultUsed, false);
+  assert.equal(committedOk.resultUsed, true); // Must NOT be overwritten to null
+  assert.equal(committedOk.sessionId, committedOk.requestSessionId); // Must NOT be overwritten to null
+});
+
+test('D3.2.3 review: logging integrity (missing delegate rolls back in-tx, standalone warns via callback, duplicate conflict detected)', async () => {
+  // 1) Missing technicalLog delegate in-tx MUST NOT silently skip -> rolls back session & warns on standalone
+  const missingWarnings = [];
+  const memMissing = createMemoryDb({ omitTechnicalLog: true });
+  const clientMissing = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      return Response.json(buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id));
+    },
+  });
+  const serviceMissing = createSessionService({
+    db: memMissing.db,
+    openingProvider: () => new AiQuestionProvider({ client: clientMissing }),
+    onTechLogPersistError: id => missingWarnings.push(id),
+  });
+  await assert.rejects(serviceMissing.create({ thesis_id: thesisId }, actor), { code: 'INTERNAL_ERROR' });
+  assert.equal(memMissing.sessions.size, 0);
+  assert.equal(memMissing.turns.size, 0);
+  assert.equal(missingWarnings.length, 1);
+  assert.match(missingWarnings[0], /^[0-9a-f-]{36}$/i);
+
+  // 2) Standalone persistence failure warns via callback AND preserves original AI error
+  const standaloneWarnings = [];
+  const memErr = createMemoryDb({
+    onTechLogCreateError: () => new Error('DB disk full'),
+  });
+  const clientErr = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async () => new Response(JSON.stringify({
+      error: { code: 'LLM_TIMEOUT', message: 'timeout' },
+      tech_logs: [{
+        call_id: '50000000-0000-4000-8000-0000000000c1',
+        model_name: 'gemini-3.5-flash-lite',
+        input_tokens: null,
+        output_tokens: null,
+        latency_ms: 5000,
+        phase: 'QUESTION_GENERATION',
+        attempt: 1,
+        status: 'FAILED',
+        error_code: 'LLM_TIMEOUT',
+        agent_role: 'RESEARCH_AGENT',
+        strategy: 'OPENING',
+      }],
+    }), { status: 504 }),
+  });
+  const serviceErr = createSessionService({
+    db: memErr.db,
+    openingProvider: () => new AiQuestionProvider({ client: clientErr }),
+    onTechLogPersistError: id => standaloneWarnings.push(id),
+  });
+  await assert.rejects(serviceErr.create({ thesis_id: thesisId }, actor), { code: 'QUESTION_PROVIDER_TIMEOUT' });
+  assert.equal(standaloneWarnings.length, 1);
+  assert.match(standaloneWarnings[0], /^[0-9a-f-]{36}$/i);
+
+  // 3) Duplicate callId: identical payload is idempotent; different session or payload raises conflict without overwriting
+  const memDup = createMemoryDb();
+  const baseLog = {
+    call_id: call1Id,
+    model_name: 'gemini-3.5-flash-lite',
+    input_tokens: 620,
+    output_tokens: 45,
+    latency_ms: 950,
+    phase: 'QUESTION_GENERATION',
+    attempt: 1,
+    status: 'SUCCESS',
+    error_code: null,
+    agent_role: 'RESEARCH_AGENT',
+    strategy: 'OPENING',
+  };
+  const sid1 = '10000000-0000-4000-8000-000000000001';
+  const sid2 = '10000000-0000-4000-8000-000000000002';
+
+  // Insert initial committed log
+  await memDup.db.$transaction(async tx => {
+    const inserted = await persistTechnicalLogsInTx(tx, {
+      logs: [baseLog],
+      sessionId: sid1,
+      requestSessionId: sid1,
+      generatedTurnIndex: 1,
+      resultUsed: true,
+    });
+    assert.equal(inserted, 1);
+  });
+
+  // Identical duplicate -> idempotent (returns 0, does not throw)
+  await memDup.db.$transaction(async tx => {
+    const inserted = await persistTechnicalLogsInTx(tx, {
+      logs: [baseLog],
+      sessionId: sid1,
+      requestSessionId: sid1,
+      generatedTurnIndex: 1,
+      resultUsed: true,
+    });
+    assert.equal(inserted, 0);
+  });
+
+  // Conflicting session -> throws TechnicalLogPersistenceError('TECHNICAL_LOG_CONFLICT') and preserves existing row
+  await assert.rejects(
+    memDup.db.$transaction(async tx => {
+      await persistTechnicalLogsInTx(tx, {
+        logs: [baseLog],
+        sessionId: sid2,
+        requestSessionId: sid2,
+        generatedTurnIndex: 1,
+        resultUsed: true,
+      });
+    }),
+    err => err instanceof TechnicalLogPersistenceError && err.code === 'TECHNICAL_LOG_CONFLICT',
+  );
+  assert.equal(memDup.technicalLogs.get(call1Id).sessionId, sid1);
+
+  // Conflicting payload (different input_tokens) -> throws TechnicalLogPersistenceError('TECHNICAL_LOG_CONFLICT')
+  await assert.rejects(
+    memDup.db.$transaction(async tx => {
+      await persistTechnicalLogsInTx(tx, {
+        logs: [{ ...baseLog, input_tokens: 999 }],
+        sessionId: sid1,
+        requestSessionId: sid1,
+        generatedTurnIndex: 1,
+        resultUsed: true,
+      });
+    }),
+    err => err instanceof TechnicalLogPersistenceError && err.code === 'TECHNICAL_LOG_CONFLICT',
+  );
+  assert.equal(memDup.technicalLogs.get(call1Id).inputTokens, 620);
 });

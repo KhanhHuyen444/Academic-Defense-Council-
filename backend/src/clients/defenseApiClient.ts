@@ -35,6 +35,25 @@ export type DefenseContractErrorCode = (typeof DEFENSE_CONTRACT_ERROR_CODES)[num
 export type TechLogPhase = 'QUESTION_GENERATION' | 'ANSWER_CLASSIFICATION';
 export type TechLogStatus = 'SUCCESS' | 'FAILED';
 
+// Allowlist aligned with error_code values emitted by ai-service/app/adapters/llm_adapter.py.
+export const TECH_LOG_ERROR_CODES = [
+  'LLM_ERROR',
+  'LLM_CONFIG_ERROR',
+  'LLM_AUTH_ERROR',
+  'LLM_BAD_REQUEST',
+  'LLM_TRANSIENT_ERROR',
+  'LLM_RATE_LIMIT',
+  'LLM_TIMEOUT',
+  'LLM_INVALID_RESPONSE',
+  'LLM_PROVIDER_ERROR',
+  'EMPTY_RESPONSE',
+  'SCHEMA_VALIDATION_ERROR',
+  'API_ATTEMPT_LIMIT_EXCEEDED',
+  'UNKNOWN_LLM_ERROR',
+] as const;
+
+export type TechLogErrorCode = (typeof TECH_LOG_ERROR_CODES)[number];
+
 export interface DefenseEvidenceChunk {
   chunk_id: string;
   page_number: number;
@@ -95,7 +114,7 @@ export interface DefenseTechLogRecord extends DefenseTechLog {
   phase: TechLogPhase;
   attempt: number;
   status: TechLogStatus;
-  error_code: string | null;
+  error_code: TechLogErrorCode | null;
   agent_role: AgentRole | null;
   strategy: QuestionStrategy | null;
 }
@@ -189,6 +208,7 @@ const VALID_ASSESSMENTS = new Set<string>(ANSWER_ASSESSMENTS);
 const VALID_DEFENSE_ERROR_CODES = new Set<string>(DEFENSE_CONTRACT_ERROR_CODES);
 const VALID_PHASES = new Set<string>(['QUESTION_GENERATION', 'ANSWER_CLASSIFICATION']);
 const VALID_STATUSES = new Set<string>(['SUCCESS', 'FAILED']);
+const VALID_TECH_LOG_ERROR_CODES = new Set<string>(TECH_LOG_ERROR_CODES);
 const REQUIRED_SHARED_STATE_KEYS = [
   'session_id',
   'thesis_id',
@@ -444,6 +464,12 @@ function parseSingleTechLogRecord(value: unknown): DefenseTechLogRecord | null {
   ) {
     return null;
   }
+  const errorCode: TechLogErrorCode | null =
+    value.error_code === null
+      ? null
+      : VALID_TECH_LOG_ERROR_CODES.has(value.error_code)
+        ? (value.error_code as TechLogErrorCode)
+        : 'UNKNOWN_LLM_ERROR';
   return {
     call_id: value.call_id,
     model_name: value.model_name,
@@ -453,7 +479,7 @@ function parseSingleTechLogRecord(value: unknown): DefenseTechLogRecord | null {
     phase: value.phase as TechLogPhase,
     attempt: value.attempt,
     status: value.status as TechLogStatus,
-    error_code: value.error_code,
+    error_code: errorCode,
     agent_role: value.agent_role,
     strategy: value.strategy,
   };
