@@ -141,12 +141,12 @@ export function ResultPage() {
   }
 
   // Only known review fixtures use the local HITL workflow. Other student IDs stay in the practice store.
-  if (role === 'LECTURER' || fixtures.some(session => session.session_id === id)) {
+  if (role === 'LECTURER' || (id !== null && fixtureIds.has(id.toLowerCase()))) {
     return <ReviewResultPage />
   }
   const sourceSessionId = rubricExample
     ? parseSourceSessionId(params)
-    : (id && SAFE_SESSION_ID_RE.test(id) && !fixtureIds.has(id) ? id : null)
+    : (id && SAFE_SESSION_ID_RE.test(id) && !fixtureIds.has(id.toLowerCase()) ? id : null)
   return (
     <StudentResultPage
       id={id}
