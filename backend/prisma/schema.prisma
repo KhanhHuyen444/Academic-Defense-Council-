@@ -92,16 +92,17 @@ model DefenseSession {
 }
 
 model DefenseTurn {
-  id              String   @id @default(uuid()) @db.Uuid
-  sessionId       String   @map("session_id") @db.Uuid
-  turnIndex       Int      @map("turn_index")
-  agentRole       String   @map("agent_role")
-  strategy        String
-  rawAiQuestion   String   @map("raw_ai_question")
-  studentAnswer   String?  @map("student_answer")
-  inputMode       String   @default("CHAT") @map("input_mode")
-  evidenceChunks  Json?    @map("evidence_chunks")
-  createdAt       DateTime @default(now()) @map("created_at")
+  id               String   @id @default(uuid()) @db.Uuid
+  sessionId        String   @map("session_id") @db.Uuid
+  turnIndex        Int      @map("turn_index")
+  agentRole        String   @map("agent_role")
+  strategy         String
+  rawAiQuestion    String   @map("raw_ai_question")
+  studentAnswer    String?  @map("student_answer")
+  inputMode        String   @default("CHAT") @map("input_mode")
+  answerAssessment String?  @map("answer_assessment")
+  evidenceChunks   Json?    @map("evidence_chunks")
+  createdAt        DateTime @default(now()) @map("created_at")
 
   session         DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
@@ -129,21 +130,25 @@ model Assessment {
 }
 
 model TechnicalLog {
-  id                String   @id @default(uuid()) @db.Uuid
-  sessionId         String   @map("session_id") @db.Uuid
-  callId            String   @unique @map("call_id") @db.Uuid
+  id                String          @id @default(uuid()) @db.Uuid
+  sessionId         String?         @map("session_id") @db.Uuid
+  requestSessionId  String?         @map("request_session_id") @db.Uuid
+  callId            String          @unique @map("call_id") @db.Uuid
   phase             String
-  turnIndex         Int?     @map("turn_index")
-  agentRole         String?  @map("agent_role")
-  modelName         String?  @map("model_name")
-  inputTokens       Int?     @map("input_tokens")
-  outputTokens      Int?     @map("output_tokens")
-  latencyMs         Int?     @map("latency_ms")
-  callStatus        String   @default("SUCCESS") @map("call_status")
-  errorType         String?  @map("error_type")
-  createdAt         DateTime @default(now()) @map("created_at")
+  turnIndex         Int?            @map("turn_index")
+  attempt           Int?
+  agentRole         String?         @map("agent_role")
+  strategy          String?
+  modelName         String?         @map("model_name")
+  inputTokens       Int?            @map("input_tokens")
+  outputTokens      Int?            @map("output_tokens")
+  latencyMs         Int?            @map("latency_ms")
+  callStatus        String          @default("SUCCESS") @map("call_status")
+  errorType         String?         @map("error_type")
+  resultUsed        Boolean?        @map("result_used")
+  createdAt         DateTime        @default(now()) @map("created_at")
 
-  session           DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session           DefenseSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@map("technical_logs")
 }

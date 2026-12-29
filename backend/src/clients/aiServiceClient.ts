@@ -58,8 +58,34 @@ interface ClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+export const DEFAULT_INGEST_TIMEOUT_MS = 300_000;
+const MAX_NODE_TIMER_MS = 2_147_483_647;
 const DEFAULT_HEALTH_TIMEOUT_MS = 3_000;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+
+export function resolveIngestTimeoutMs(
+  explicitTimeoutMs?: number,
+  envValue: string | undefined = process.env.AI_SERVICE_INGEST_TIMEOUT_MS,
+): number {
+  if (explicitTimeoutMs !== undefined) {
+    if (!Number.isSafeInteger(explicitTimeoutMs) || explicitTimeoutMs <= 0 || explicitTimeoutMs > MAX_NODE_TIMER_MS) {
+      throw new AIServiceError('CONFIGURATION_ERROR');
+    }
+    return explicitTimeoutMs;
+  }
+  if (envValue === undefined || envValue.trim() === '') {
+    return DEFAULT_INGEST_TIMEOUT_MS;
+  }
+  const trimmed = envValue.trim();
+  if (!POSITIVE_INT_RE.test(trimmed)) {
+    throw new AIServiceError('CONFIGURATION_ERROR');
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > MAX_NODE_TIMER_MS) {
+    throw new AIServiceError('CONFIGURATION_ERROR');
+  }
+  return parsed;
+}
 
 function baseEndpoint(baseUrl: string | undefined): string {
   try {
@@ -125,10 +151,7 @@ export function createAIServiceClient(options: ClientOptions = {}) {
       throw new AIServiceError('INVALID_REQUEST');
     }
     const url = endpoint(options.baseUrl ?? process.env.AI_SERVICE_URL);
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
-      throw new AIServiceError('CONFIGURATION_ERROR');
-    }
+    const timeoutMs = resolveIngestTimeoutMs(options.timeoutMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -194,7 +217,12 @@ export function createAIServiceClient(options: ClientOptions = {}) {
     }
   }
 
-  return { ingestDocument, checkHealth };
+  const validateIngestConfig = () => {
+    resolveIngestTimeoutMs(options.timeoutMs);
+  };
+  (ingestDocument as typeof ingestDocument & { validateConfig?: () => void }).validateConfig = validateIngestConfig;
+
+  return { ingestDocument, checkHealth, validateIngestConfig };
 }
 
 export const { ingestDocument, checkHealth } = createAIServiceClient();

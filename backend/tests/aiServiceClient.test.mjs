@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AIServiceError, createAIServiceClient } from '../dist/clients/aiServiceClient.js';
+import {
+  AIServiceError,
+  createAIServiceClient,
+  DEFAULT_INGEST_TIMEOUT_MS,
+  resolveIngestTimeoutMs,
+} from '../dist/clients/aiServiceClient.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
@@ -180,5 +185,52 @@ test('checkHealth sends GET /health and returns true only on 200 status=ok', asy
     async (_, { signal }) => waitForAbort(signal),
   ]) {
     assert.equal(await clientWith(fn).checkHealth(20), false);
+  }
+});
+
+test('AI_SERVICE_INGEST_TIMEOUT_MS resolves default 300000, valid env, explicit override, and rejects invalid values', async t => {
+  const prev = process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+  t.after(() => {
+    if (prev === undefined) delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+    else process.env.AI_SERVICE_INGEST_TIMEOUT_MS = prev;
+  });
+
+  // Default 300000 when unset or blank
+  delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+  assert.equal(DEFAULT_INGEST_TIMEOUT_MS, 300_000);
+  assert.equal(resolveIngestTimeoutMs(), 300_000);
+  assert.equal(resolveIngestTimeoutMs(undefined, '   '), 300_000);
+
+  // Valid env value
+  process.env.AI_SERVICE_INGEST_TIMEOUT_MS = '420000';
+  assert.equal(resolveIngestTimeoutMs(), 420_000);
+
+  // Explicit timeoutMs takes precedence over env (even if env is invalid)
+  process.env.AI_SERVICE_INGEST_TIMEOUT_MS = 'not-a-number';
+  assert.equal(resolveIngestTimeoutMs(1500), 1500);
+  const okClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    timeoutMs: 1500,
+    fetch: async () => response(payload()),
+  });
+  assert.equal((await okClient.ingestDocument(id, '/doc.pdf')).status, 'READY');
+
+  // Invalid env values fail with CONFIGURATION_ERROR before fetch
+  let fetchCalls = 0;
+  const envClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    fetch: async () => { fetchCalls++; return response(payload()); },
+  });
+  for (const badEnv of ['0', '-500', '12.5', 'abc', '2147483648', '100ms']) {
+    process.env.AI_SERVICE_INGEST_TIMEOUT_MS = badEnv;
+    assert.throws(() => resolveIngestTimeoutMs(), fails('CONFIGURATION_ERROR'));
+    await assert.rejects(envClient.ingestDocument(id, '/doc.pdf'), fails('CONFIGURATION_ERROR'));
+  }
+  assert.equal(fetchCalls, 0);
+
+  // Invalid explicit timeoutMs values fail with CONFIGURATION_ERROR
+  delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+  for (const badExplicit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
+    assert.throws(() => resolveIngestTimeoutMs(badExplicit), fails('CONFIGURATION_ERROR'));
   }
 });
