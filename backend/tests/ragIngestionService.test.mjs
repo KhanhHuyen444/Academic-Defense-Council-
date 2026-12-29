@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createAIServiceClient } from '../dist/clients/aiServiceClient.js';
+import { AIServiceError, createAIServiceClient } from '../dist/clients/aiServiceClient.js';
 import { createRagIngestionService } from '../dist/services/ragIngestionService.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -173,7 +173,10 @@ test('completion update count=0 while document stays PROCESSING transitions to F
   };
   await f.service().processDocumentIngestion(id);
   assert.equal(f.rows.get(id).status, 'FAILED');
-  assert.deepEqual(f.events, [{ documentId: id, code: 'DATABASE_COMPLETE_FAILED' }]);
+  assert.equal(f.events.length, 1);
+  assert.equal(f.events[0].documentId, id);
+  assert.equal(f.events[0].code, 'DATABASE_COMPLETE_FAILED');
+  assert.ok(Number.isInteger(f.events[0].durationMs) && f.events[0].durationMs >= 0);
   assert.deepEqual(f.operations.at(-1), {
     where: { id, status: 'PROCESSING' },
     data: { status: 'FAILED' },
@@ -196,7 +199,10 @@ for (const terminalStatus of ['READY', 'FAILED']) {
     await f0.service().processDocumentIngestion(id);
     assert.equal(f0.rows.get(id).status, terminalStatus);
     assert.equal(f0.rows.get(id).totalPages, 77);
-    assert.deepEqual(f0.events, [{ documentId: id, code: 'DATABASE_COMPLETE_FAILED' }]);
+    assert.equal(f0.events.length, 1);
+    assert.equal(f0.events[0].documentId, id);
+    assert.equal(f0.events[0].code, 'DATABASE_COMPLETE_FAILED');
+    assert.ok(Number.isInteger(f0.events[0].durationMs) && f0.events[0].durationMs >= 0);
     assert.equal(f0.operations.some(op => op.data.status === 'FAILED'), false);
 
     // 2) READY update throws after another writer already set READY or FAILED
@@ -437,4 +443,49 @@ test('logs durationMs and documentId on success, marks downstreamOutcomeUnknown 
   assert.equal(fHttp.events[0].downstreamOutcomeUnknown, undefined);
   assert.equal(typeof fHttp.events[0].durationMs, 'number');
   assert.equal(JSON.stringify(fHttp.events[0]).includes('secret'), false);
+});
+
+test('invalid AI_SERVICE_INGEST_TIMEOUT_MS="300s" fails fast with CONFIGURATION_ERROR without claiming or failing 2 UPLOADED documents', async t => {
+  const prev = process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+  t.after(() => {
+    if (prev === undefined) delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
+    else process.env.AI_SERVICE_INGEST_TIMEOUT_MS = prev;
+  });
+
+  process.env.AI_SERVICE_INGEST_TIMEOUT_MS = '300s';
+  const f = await fixture(t, [id, second]);
+  f.document.findMany = async () => [{ id }, { id: second }];
+
+  let fetchCalls = 0;
+  const envClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    fetch: async () => { fetchCalls++; return Response.json(result(id)); },
+  });
+  const s = f.service({ ingest: envClient.ingestDocument });
+
+  await assert.rejects(
+    s.recoverPendingDocuments(),
+    err => err instanceof AIServiceError && err.code === 'CONFIGURATION_ERROR',
+  );
+  // Neither UPLOADED document was claimed or transitioned to FAILED, and ingest was never called
+  assert.equal(fetchCalls, 0);
+  assert.equal(f.operations.length, 0);
+  assert.equal(f.rows.get(id).status, 'UPLOADED');
+  assert.equal(f.rows.get(second).status, 'UPLOADED');
+
+  // Explicit timeoutMs override on client still works even when env is invalid
+  const explicitClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    timeoutMs: 500,
+    fetch: async (_, init) => {
+      fetchCalls++;
+      const body = JSON.parse(init.body);
+      return Response.json(result(body.thesis_id));
+    },
+  });
+  const recovered = await f.service({ ingest: explicitClient.ingestDocument }).recoverPendingDocuments();
+  assert.deepEqual(recovered, [id, second]);
+  assert.equal(fetchCalls, 2);
+  assert.equal(f.rows.get(id).status, 'READY');
+  assert.equal(f.rows.get(second).status, 'READY');
 });

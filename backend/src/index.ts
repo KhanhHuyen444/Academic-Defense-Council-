@@ -1,8 +1,11 @@
 import dotenv from 'dotenv';
 import { createApp } from './app.js';
+import { resolveIngestTimeoutMs } from './clients/aiServiceClient.js';
 import { createRagIngestionService } from './services/ragIngestionService.js';
 
 dotenv.config({ path: '../.env' });
+// Fail fast on invalid AI_SERVICE_INGEST_TIMEOUT_MS before listening or running startup recovery.
+resolveIngestTimeoutMs();
 
 const app = createApp();
 const PORT = process.env.BACKEND_PORT || 4000;

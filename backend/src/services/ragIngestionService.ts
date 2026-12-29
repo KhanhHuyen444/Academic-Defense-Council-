@@ -88,7 +88,15 @@ export function createRagIngestionService({
     try { onSuccess({ documentId, status: 'READY', durationMs }); } catch { /* Logging must not interrupt processing. */ }
   }
 
+  function assertIngestConfig() {
+    const validator = (ingest as { validateConfig?: () => void }).validateConfig;
+    if (typeof validator === 'function') {
+      validator();
+    }
+  }
+
   async function runDocumentIngestion(documentId: string): Promise<IngestionOutcome> {
+    assertIngestConfig();
     if (!isValidUuid(documentId)) {
       record(documentId, 'INVALID_DOCUMENT');
       return 'SKIPPED';
@@ -146,7 +154,7 @@ export function createRagIngestionService({
 
       // Completion update affected != 1 row: always report incident and re-check status
       // so a row still stuck in PROCESSING moves to FAILED without overwriting READY/FAILED.
-      record(documentId, 'DATABASE_COMPLETE_FAILED');
+      record(documentId, 'DATABASE_COMPLETE_FAILED', { durationMs });
       let currentStatus: string | undefined;
       let lookupFailed = false;
       try {
@@ -227,6 +235,7 @@ export function createRagIngestionService({
    * has no processing timestamp or lease column to distinguish active vs orphaned work.
    */
   async function recoverPendingDocuments(limit = 50): Promise<string[]> {
+    assertIngestConfig();
     if (typeof db.document.findMany !== 'function') return [];
     let pending: Array<{ id: string }>;
     try {

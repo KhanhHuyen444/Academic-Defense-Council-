@@ -217,7 +217,12 @@ export function createAIServiceClient(options: ClientOptions = {}) {
     }
   }
 
-  return { ingestDocument, checkHealth };
+  const validateIngestConfig = () => {
+    resolveIngestTimeoutMs(options.timeoutMs);
+  };
+  (ingestDocument as typeof ingestDocument & { validateConfig?: () => void }).validateConfig = validateIngestConfig;
+
+  return { ingestDocument, checkHealth, validateIngestConfig };
 }
 
 export const { ingestDocument, checkHealth } = createAIServiceClient();
