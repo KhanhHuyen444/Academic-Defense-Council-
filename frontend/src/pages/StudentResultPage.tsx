@@ -1,7 +1,7 @@
 import { CircleCheck, Target, BookOpen, FlaskConical, Scale, MessagesSquare, Quote, ArrowUpRight, ArrowLeft, ArrowRight, ChevronDown, ArrowDownRight } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { EDITORIAL_EASE, HeroFadeUp, ScrollReveal } from '@/components/motion/EditorialMotion'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui/card'
 import { HeroAmbientMesh } from './home/HeroAmbientMesh'
@@ -51,7 +51,7 @@ const highlights = [
   { id: 'D3', title: 'Điểm cần cải thiện', icon: Target, iconClass: 'text-status-warning' },
 ] as const
 
-function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
+function Overview({ onEvidence, onCouncil }: { onEvidence: (id: Criterion) => void; onCouncil: () => void }) {
   const { dimensions, overall_feedback } = demoAssessment
   const turns = demoTurns
   return (
@@ -70,9 +70,9 @@ function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
             {axes.length} tiêu chí
           </a>
         </div>
-        <a href="#council-title" className="editorial-link mt-4 text-sm font-semibold text-primary">
+        <button type="button" onClick={onCouncil} className="editorial-link mt-4 text-sm font-semibold text-primary">
           Xem góc nhìn hội đồng <ArrowDownRight size={16} aria-hidden="true" />
-        </a>
+        </button>
       </HeroFadeUp>
       <HeroFadeUp delay={0.1} className="border-t border-border-strong pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
         <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
@@ -176,7 +176,17 @@ function Radar({ selected, select }: { selected: Criterion; select: (id: Criteri
   )
 }
 
-function Evidence({ id, current, select }: { id: Criterion; current: number; select: (id: Criterion, turn?: number) => void }) {
+function Evidence({
+  id,
+  current,
+  select,
+  onJumpToTurn,
+}: {
+  id: Criterion
+  current: number
+  select: (id: Criterion, turn?: number) => void
+  onJumpToTurn: (turnIndex: number) => void
+}) {
   const reduced = useReducedMotion()
   const { score, rationale, evidence_turns } = demoAssessment.dimensions[id]
   const turn = demoTurns.find(item => item.turn_index === current)
@@ -195,7 +205,7 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
       </div>
       <p className="mt-3 text-sm leading-6">{rationale}</p>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-5">
-        <h4 className="text-base font-bold tracking-tight">Câu hỏi và câu trả lời theo tiêu chí</h4>
+        <h4 className="text-base font-bold tracking-tight">Câu hỏi và trích đoạn theo tiêu chí</h4>
         <div className="flex gap-1">
           {evidence_turns.map(number => (
             <button key={number} type="button" aria-pressed={current === number} onClick={() => select(id, number)}
@@ -217,10 +227,17 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
           </p>
           <p className="font-medium">{turn.raw_ai_question}</p>
           <blockquote className="mt-3 flex items-start gap-3 rounded-sm bg-background p-4 text-muted-foreground">
-            <Quote size={18} aria-hidden="true" className="mt-1 text-primary" />
-            <div>
-              <p className="mb-1 text-xs font-semibold text-burgundy">Sinh viên trả lời</p>
-              <p>{turn.student_answer ?? 'Chưa trả lời'}</p>
+            <Quote size={18} aria-hidden="true" className="mt-1 shrink-0 text-primary" />
+            <div className="min-w-0 flex-1">
+              <p className="mb-1 text-xs font-semibold text-burgundy">Trích đoạn câu trả lời</p>
+              <p className="line-clamp-2">{turn.student_answer ?? 'Chưa trả lời'}</p>
+              <button
+                type="button"
+                onClick={() => onJumpToTurn(turn.turn_index)}
+                className="editorial-link mt-2 text-xs font-semibold text-primary"
+              >
+                Xem đầy đủ <ArrowDownRight size={14} aria-hidden="true" />
+              </button>
             </div>
           </blockquote>
         </motion.div>
@@ -260,8 +277,17 @@ const answerNotes: Record<string, Partial<Record<Criterion, string>>> = {
   },
 }
 
-function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: number) => void }) {
-  const [index, setIndex] = useState(0)
+function CouncilFeedback({
+  index,
+  onSelectIndex,
+  onEvidence,
+  onJumpToTurn,
+}: {
+  index: number
+  onSelectIndex: (next: number) => void
+  onEvidence: (id: Criterion, turn: number) => void
+  onJumpToTurn: (turnIndex: number) => void
+}) {
   const reduced = useReducedMotion()
   const expert = COUNCIL_EXPERTS[index]
   const turn = demoTurns.find(item => item.agent_role === expert.id)
@@ -269,161 +295,279 @@ function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: num
     demoAssessment.dimensions[id].evidence_turns.includes(turn.turn_index)) : []
 
   return (
-    <ScrollReveal aria-labelledby="council-title" className="mt-12 border-t border-border-strong pt-8">
-      <div className="grid gap-7 lg:grid-cols-[0.95fr_1.05fr] lg:gap-12">
-        <div className="min-w-0">
-          <p className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-burgundy">
-            <span aria-hidden="true" className="h-0.5 w-7 bg-primary" />Phiên mẫu · DEMO
-          </p>
-          <h2 id="council-title" className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">Góc nhìn hội đồng</h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">Chọn chuyên gia để đối chiếu câu trả lời với từng tiêu chí.</p>
-          <div role="group" aria-label="Chọn chuyên gia" className="mt-6 grid max-w-md grid-cols-3 items-start gap-1 sm:gap-3">
-            {COUNCIL_EXPERTS.map((member, i) => {
-              const active = i === index
-              const Icon = EXPERT_ICONS[member.iconKey]
-              const accent = `var(${member.accentVar})`
-              const soft = `var(${member.softVar})`
-              return (
-                <button key={member.id} type="button" aria-controls="council-feedback"
-                  aria-pressed={active} aria-label={member.name}
-                  onClick={() => setIndex(i)}
-                  className="group relative flex flex-col items-center gap-3 pb-3 text-[11px] font-semibold sm:text-sm">
-                  <span
-                    style={
-                      active
-                        ? { borderColor: accent, backgroundColor: soft, color: accent }
-                        : { color: accent }
-                    }
-                    className={'grid size-12 place-items-center rounded-full border transition-colors duration-200 sm:size-14 ' +
-                      (active ? 'shadow-surface' : 'border-border-strong bg-card group-hover:bg-muted/50')}
-                  >
-                    <Icon size={22} strokeWidth={1.7} aria-hidden="true" />
-                  </span>
-                  <span
-                    style={active ? { color: accent } : undefined}
-                    className={active ? 'font-bold' : 'text-muted-foreground group-hover:text-foreground'}
-                  >
-                    {shortTitles[member.id]}
-                  </span>
-                  {active && <motion.span aria-hidden="true" layoutId="active-council-expert"
-                    style={{ backgroundColor: accent }}
-                    transition={{ duration: reduced ? 0 : 0.26, ease: EDITORIAL_EASE }}
-                    className="absolute bottom-0 h-0.5 w-8" />}
-                </button>
-              )
-            })}
-          </div>
-          {turn && (
-            <motion.div key={turn.turn_id} initial={reduced ? false : { opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: EDITORIAL_EASE }}
-              className="mt-6 border-t pt-5">
-              <p
-                style={{ color: `var(${expert.accentVar})` }}
-                className="editorial-numeric text-xs font-semibold"
-              >
-                Câu {turn.turn_index} · {expert.name}
-              </p>
-              <h3 className="mt-2 text-lg font-semibold leading-snug tracking-tight">{turn.raw_ai_question}</h3>
-              <blockquote
-                style={{ borderLeftColor: `var(${expert.accentVar})` }}
-                className="mt-4 rounded-sm border border-border border-l-2 bg-card px-5 py-4 text-sm leading-6 shadow-surface"
-              >
-                <p className="mb-1.5 text-xs font-semibold text-burgundy">Câu trả lời của sinh viên</p>
-                {turn.student_answer ?? 'Chưa trả lời'}
-              </blockquote>
-            </motion.div>
-          )}
+    <div className="grid gap-7 p-5 sm:p-7 lg:grid-cols-[0.95fr_1.05fr] lg:gap-10 lg:p-8">
+      <div className="min-w-0">
+        <p className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-burgundy">
+          <span aria-hidden="true" className="h-0.5 w-7 bg-primary" />Phiên mẫu · DEMO
+        </p>
+        <h2 id="council-title" className="mt-3 text-xl font-bold tracking-tight sm:text-2xl">Góc nhìn hội đồng</h2>
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Chọn chuyên gia để đối chiếu câu trả lời với từng tiêu chí.</p>
+        <div role="group" aria-label="Chọn chuyên gia" className="mt-6 grid max-w-md grid-cols-3 items-start gap-1 sm:gap-3">
+          {COUNCIL_EXPERTS.map((member, i) => {
+            const active = i === index
+            const Icon = EXPERT_ICONS[member.iconKey]
+            const accent = `var(${member.accentVar})`
+            const soft = `var(${member.softVar})`
+            return (
+              <button key={member.id} type="button" aria-controls="council-feedback"
+                aria-pressed={active} aria-label={member.name}
+                onClick={() => onSelectIndex(i)}
+                className="group relative flex flex-col items-center gap-3 pb-3 text-[11px] font-semibold sm:text-sm">
+                <span
+                  style={
+                    active
+                      ? { borderColor: accent, backgroundColor: soft, color: accent }
+                      : { color: accent }
+                  }
+                  className={'grid size-12 place-items-center rounded-full border transition-colors duration-200 sm:size-14 ' +
+                    (active ? 'shadow-surface' : 'border-border-strong bg-card group-hover:bg-muted/50')}
+                >
+                  <Icon size={22} strokeWidth={1.7} aria-hidden="true" />
+                </span>
+                <span
+                  style={active ? { color: accent } : undefined}
+                  className={active ? 'font-bold' : 'text-muted-foreground group-hover:text-foreground'}
+                >
+                  {shortTitles[member.id]}
+                </span>
+                {active && <motion.span aria-hidden="true" layoutId="active-council-expert"
+                  style={{ backgroundColor: accent }}
+                  transition={{ duration: reduced ? 0 : 0.26, ease: EDITORIAL_EASE }}
+                  className="absolute bottom-0 h-0.5 w-8" />}
+              </button>
+            )
+          })}
         </div>
-        <div id="council-feedback" aria-live="polite" className="min-w-0 lg:border-l lg:pl-10">
-          <motion.div key={expert.id} initial={reduced ? false : { y: 6, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }} transition={{ duration: reduced ? 0 : 0.3, ease: EDITORIAL_EASE }}>
-            <h3 className="text-xl font-bold tracking-tight">Vì sao có số điểm này?</h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Điểm của từng tiêu chí trong phiên mẫu. Chọn tiêu chí để đối chiếu trên radar.
+        {turn && (
+          <motion.div key={turn.turn_id} initial={reduced ? false : { opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: EDITORIAL_EASE }}
+            className="mt-6 border-t pt-5">
+            <p
+              style={{ color: `var(${expert.accentVar})` }}
+              className="editorial-numeric text-xs font-semibold"
+            >
+              Câu {turn.turn_index} · {expert.name}
             </p>
-            {turn && notes.length ? (
-              <div className="mt-4 divide-y border-t">
-                {notes.map(({ id }) => {
-                  const { score, evidence_turns, rationale } = demoAssessment.dimensions[id]
-                  const explanation = answerNotes[turn.turn_id]?.[id]
-                  return (
-                    <section key={id} className="py-4">
-                      <h4>
-                        <button type="button" onClick={() => onEvidence(id, turn.turn_index)}
-                          aria-label={'Xem minh chứng ' + id + ' cho câu ' + turn.turn_index}
-                          className="group flex w-full items-center gap-2 text-left text-sm font-semibold transition-colors hover:text-primary">
-                          <span className="text-xs font-bold text-primary">{id}</span>
-                          <span className="flex-1">{names[id]}</span>
-                          <span className="editorial-numeric shrink-0 text-lg text-burgundy">
-                            {score}<span className="text-xs font-normal text-muted-foreground"> / 4</span>
-                          </span>
-                          <ArrowUpRight size={15} aria-hidden="true" className="text-burgundy transition-transform motion-safe:group-hover:-translate-y-0.5" />
-                        </button>
-                      </h4>
-                      <p className="mt-1.5 text-sm leading-6">{explanation ?? rationale}</p>
-                      {evidence_turns.length > 1 && (
-                        <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                          Điểm {id} dựa trên cả câu {evidence_turns.join(' và câu ')}.
-                        </p>
-                      )}
-                    </section>
-                  )
-                })}
-              </div>
-            ) : <p className="mt-4 text-sm text-muted-foreground">Chưa có nhận xét cho câu trả lời này.</p>}
+            <h3 className="mt-2 text-base font-semibold leading-snug tracking-tight sm:text-lg">{turn.raw_ai_question}</h3>
+            <blockquote
+              style={{ borderLeftColor: `var(${expert.accentVar})` }}
+              className="mt-4 rounded-sm border border-border border-l-2 bg-background px-4 py-3.5 text-sm leading-6"
+            >
+              <p className="mb-1 text-xs font-semibold text-burgundy">Trích đoạn câu trả lời</p>
+              <p className="line-clamp-2 text-muted-foreground">{turn.student_answer ?? 'Chưa trả lời'}</p>
+              <button
+                type="button"
+                onClick={() => onJumpToTurn(turn.turn_index)}
+                className="editorial-link mt-2 text-xs font-semibold text-primary"
+              >
+                Xem đầy đủ <ArrowDownRight size={14} aria-hidden="true" />
+              </button>
+            </blockquote>
           </motion.div>
-        </div>
+        )}
       </div>
-    </ScrollReveal>
+      <div id="council-feedback" aria-live="polite" className="min-w-0 border-t pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+        <motion.div key={expert.id} initial={reduced ? false : { y: 6, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }} transition={{ duration: reduced ? 0 : 0.3, ease: EDITORIAL_EASE }}>
+          <h3 className="text-xl font-bold tracking-tight">Vì sao có số điểm này?</h3>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            Điểm của từng tiêu chí trong phiên mẫu. Chọn tiêu chí để đối chiếu trên radar.
+          </p>
+          {turn && notes.length ? (
+            <div className="mt-4 divide-y border-t">
+              {notes.map(({ id }) => {
+                const { score, evidence_turns, rationale } = demoAssessment.dimensions[id]
+                const explanation = answerNotes[turn.turn_id]?.[id]
+                return (
+                  <section key={id} className="py-4">
+                    <h4>
+                      <button type="button" onClick={() => onEvidence(id, turn.turn_index)}
+                        aria-label={'Xem minh chứng ' + id + ' cho câu ' + turn.turn_index}
+                        className="group flex w-full items-center gap-2 text-left text-sm font-semibold transition-colors hover:text-primary">
+                        <span className="text-xs font-bold text-primary">{id}</span>
+                        <span className="flex-1">{names[id]}</span>
+                        <span className="editorial-numeric shrink-0 text-lg text-burgundy">
+                          {score}<span className="text-xs font-normal text-muted-foreground"> / 4</span>
+                        </span>
+                        <ArrowUpRight size={15} aria-hidden="true" className="text-burgundy transition-transform motion-safe:group-hover:-translate-y-0.5" />
+                      </button>
+                    </h4>
+                    <p className="mt-1.5 text-sm leading-6">{explanation ?? rationale}</p>
+                    {evidence_turns.length > 1 && (
+                      <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                        Điểm {id} dựa trên cả câu {evidence_turns.join(' và câu ')}.
+                      </p>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          ) : <p className="mt-4 text-sm text-muted-foreground">Chưa có nhận xét cho câu trả lời này.</p>}
+        </motion.div>
+      </div>
+    </div>
   )
 }
 
-function RubricExample() {
+type AnalysisTab = 'rubric' | 'council'
+const ANALYSIS_TABS: readonly { id: AnalysisTab; label: string }[] = [
+  { id: 'rubric', label: 'Theo tiêu chí' },
+  { id: 'council', label: 'Góc nhìn hội đồng' },
+]
+
+function RubricExample({ onJumpToTurn }: { onJumpToTurn: (turnIndex: number) => void }) {
+  const reduced = useReducedMotion()
+  const [activeTab, setActiveTab] = useState<AnalysisTab>('rubric')
   const [selected, setSelected] = useState<Criterion>('D3')
   const [current, setCurrent] = useState(demoAssessment.dimensions.D3.evidence_turns[0])
+  const [expertIndex, setExpertIndex] = useState(0)
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+
   function select(id: Criterion, turn = demoAssessment.dimensions[id].evidence_turns[0]) {
     setSelected(id)
     setCurrent(turn)
   }
+
   function showEvidence(id: Criterion, turn?: number) {
+    setActiveTab('rubric')
     select(id, turn)
-    const panel = document.getElementById('criterion-detail')
-    panel?.focus({ preventScroll: true })
-    panel?.scrollIntoView({ block: 'start' })
+    window.requestAnimationFrame(() => {
+      const panel = document.getElementById('criterion-detail')
+      panel?.focus({ preventScroll: true })
+      panel?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+    })
   }
+
+  function showCouncil() {
+    setActiveTab('council')
+    window.requestAnimationFrame(() => {
+      const card = document.getElementById('rubric')
+      card?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+    })
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, idx: number) {
+    let nextIdx: number | null = null
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % ANALYSIS_TABS.length
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + ANALYSIS_TABS.length) % ANALYSIS_TABS.length
+    else if (event.key === 'Home') nextIdx = 0
+    else if (event.key === 'End') nextIdx = ANALYSIS_TABS.length - 1
+    if (nextIdx !== null) {
+      event.preventDefault()
+      setActiveTab(ANALYSIS_TABS[nextIdx].id)
+      tabRefs.current[nextIdx]?.focus()
+    }
+  }
+
   return (
     <>
-      <Overview onEvidence={showEvidence} />
+      <Overview onEvidence={showEvidence} onCouncil={showCouncil} />
       <ScrollReveal id="rubric" delay={0.12} className="mt-9">
-        <Card className="grid border-t-2 border-t-primary shadow-elevated lg:grid-cols-[0.95fr_1.05fr]">
-          <div className="min-w-0 border-b bg-[radial-gradient(ellipse_at_center,var(--adc-mesh-rose),transparent_72%)] py-6 sm:px-5 lg:border-r lg:border-b-0">
-            <div className="mb-5 text-center">
-              <h2 className={heading}>Đánh giá theo tiêu chí</h2>
-              <p className="mt-2 px-3 text-xs leading-5 text-muted-foreground">Rubric 3 · Chọn tiêu chí để xem câu hỏi và câu trả lời</p>
+        <Card className="border-t-2 border-t-primary shadow-elevated">
+          <div
+            role="tablist"
+            aria-label="Phân tích kết quả"
+            className="flex flex-wrap border-b border-border bg-muted/40 px-2 sm:px-5"
+          >
+            {ANALYSIS_TABS.map((tab, idx) => {
+              const isSelected = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  ref={el => { tabRefs.current[idx] = el }}
+                  id={`analysis-tab-${tab.id}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={isSelected}
+                  aria-controls={`analysis-panel-${tab.id}`}
+                  tabIndex={isSelected ? 0 : -1}
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={e => handleTabKeyDown(e, idx)}
+                  className={
+                    'relative min-h-11 px-4 py-3 text-sm font-semibold transition-colors ' +
+                    (isSelected ? 'text-primary' : 'text-muted-foreground hover:text-foreground')
+                  }
+                >
+                  <span>{tab.label}</span>
+                  {isSelected && (
+                    <motion.span
+                      aria-hidden="true"
+                      layoutId="result-analysis-tab-rule"
+                      transition={{ duration: reduced ? 0 : 0.24, ease: EDITORIAL_EASE }}
+                      className="absolute right-2 bottom-0 left-2 h-0.5 bg-primary"
+                    />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {activeTab === 'rubric' ? (
+            <div
+              role="tabpanel"
+              id="analysis-panel-rubric"
+              aria-labelledby="analysis-tab-rubric"
+              className="grid lg:grid-cols-[0.95fr_1.05fr]"
+            >
+              <div className="min-w-0 border-b bg-[radial-gradient(ellipse_at_center,var(--adc-mesh-rose),transparent_72%)] py-6 sm:px-5 lg:border-r lg:border-b-0">
+                <div className="mb-5 text-center">
+                  <h2 className={heading}>Đánh giá theo tiêu chí</h2>
+                  <p className="mt-2 px-3 text-xs leading-5 text-muted-foreground">Rubric 3 · Chọn tiêu chí để xem câu hỏi và trích đoạn</p>
+                </div>
+                <Radar selected={selected} select={select} />
+              </div>
+              <div id="criterion-detail" tabIndex={-1} aria-live="polite" className="flex min-w-0 flex-col justify-between gap-5 p-5 sm:p-7 lg:p-8">
+                <Evidence key={selected} id={selected} current={current} select={select} onJumpToTurn={onJumpToTurn} />
+                <a href="#transcript" className="editorial-link w-fit text-sm font-semibold text-primary">
+                  Xem lịch sử hỏi đáp <ArrowDownRight size={16} aria-hidden="true" />
+                </a>
+              </div>
             </div>
-            <Radar selected={selected} select={select} />
-          </div>
-          <div id="criterion-detail" tabIndex={-1} aria-live="polite" className="flex min-w-0 flex-col justify-between gap-5 p-5 sm:p-7 lg:p-8">
-            <Evidence key={selected} id={selected} current={current} select={select} />
-            <a href="#transcript" className="editorial-link w-fit text-sm font-semibold text-primary">
-              Xem lịch sử hỏi đáp <ArrowDownRight size={16} aria-hidden="true" />
-            </a>
-          </div>
+          ) : (
+            <div
+              role="tabpanel"
+              id="analysis-panel-council"
+              aria-labelledby="analysis-tab-council"
+            >
+              <CouncilFeedback
+                index={expertIndex}
+                onSelectIndex={setExpertIndex}
+                onEvidence={showEvidence}
+                onJumpToTurn={onJumpToTurn}
+              />
+            </div>
+          )}
         </Card>
       </ScrollReveal>
-      <CouncilFeedback onEvidence={showEvidence} />
     </>
   )
 }
 
-function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
-  const [expanded, setExpanded] = useState(true)
+function TranscriptEntry({
+  turn,
+  expanded,
+  onToggle,
+  highlighted,
+}: {
+  turn: typeof demoTurns[number]
+  expanded: boolean
+  onToggle: () => void
+  highlighted: boolean
+}) {
   const answerId = useId()
   const expert = COUNCIL_EXPERT_BY_ROLE[turn.agent_role]
   const ExpertIcon = EXPERT_ICONS[expert.iconKey]
   const accent = `var(${expert.accentVar})`
+
   return (
-    <li className="grid gap-y-2 py-6 [overflow-wrap:anywhere] lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-x-8">
+    <li
+      id={'transcript-turn-' + turn.turn_index}
+      tabIndex={-1}
+      className={
+        'grid gap-y-2 py-6 [overflow-wrap:anywhere] transition-colors lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-x-8 ' +
+        (highlighted ? 'rounded-sm bg-status-info-soft/60 px-3 -mx-3' : '')
+      }
+    >
       <div className="text-xs font-medium leading-5 text-muted-foreground lg:row-span-2">
         <span style={{ color: accent }} className="editorial-numeric mr-2 font-bold lg:mb-1 lg:block">
           Câu {turn.turn_index}
@@ -435,7 +579,7 @@ function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
       </div>
       <p>
         <button type="button" aria-expanded={expanded} aria-controls={answerId}
-          onClick={() => setExpanded(open => !open)}
+          onClick={onToggle}
           className="flex w-full items-start justify-between gap-4 text-left font-medium whitespace-pre-wrap transition-colors hover:text-primary">
           {turn.raw_ai_question}
           <ChevronDown aria-hidden="true" size={18} className={'mt-1 text-burgundy transition-transform ' + (expanded ? 'rotate-180' : '')} />
@@ -452,9 +596,28 @@ function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
 }
 
 function SessionResult({ id, example }: { id: string | null; example: boolean }) {
+  const reduced = useReducedMotion()
   const [session, setSession] = useState<Transcript>()
   const [error, setError] = useState(false)
   const [empty, setEmpty] = useState(example)
+  const [collapsedTurns, setCollapsedTurns] = useState<Record<number, boolean>>({})
+  const [highlightedTurn, setHighlightedTurn] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (highlightedTurn === null) return
+    const timer = window.setTimeout(() => setHighlightedTurn(null), 2200)
+    return () => window.clearTimeout(timer)
+  }, [highlightedTurn])
+
+  function handleJumpToTurn(turnIndex: number) {
+    setCollapsedTurns(prev => (prev[turnIndex] ? { ...prev, [turnIndex]: false } : prev))
+    setHighlightedTurn(turnIndex)
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById('transcript-turn-' + turnIndex)
+      target?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+      target?.focus({ preventScroll: true })
+    })
+  }
 
   useEffect(() => {
     if (example) return
@@ -513,7 +676,7 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
             Xem ví dụ chấm điểm một phiên khác <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </section>
-      ) : <RubricExample />}
+      ) : <RubricExample onJumpToTurn={handleJumpToTurn} />}
       <ScrollReveal id="transcript" tabIndex={-1} viewport={{ once: true, amount: 'some' }} className="mt-12 border-t border-border-strong pt-7">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className={heading}>Lịch sử hỏi đáp</h2>
@@ -523,7 +686,13 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
         </div>
         <ol className="mt-4 divide-y border-y">
           {[...turns].sort((a,b) => a.turn_index - b.turn_index).map(turn => (
-            <TranscriptEntry key={turn.turn_id} turn={turn} />
+            <TranscriptEntry
+              key={turn.turn_id}
+              turn={turn}
+              expanded={!collapsedTurns[turn.turn_index]}
+              onToggle={() => setCollapsedTurns(prev => ({ ...prev, [turn.turn_index]: !prev[turn.turn_index] }))}
+              highlighted={highlightedTurn === turn.turn_index}
+            />
           ))}
         </ol>
         {session && <Link className="editorial-link mt-6 text-sm font-semibold text-primary" to={'/defense/' + session.session_id}>Xem lại phiên <ArrowRight size={16} aria-hidden="true" /></Link>}
