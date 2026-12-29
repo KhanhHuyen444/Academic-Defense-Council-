@@ -1,14 +1,25 @@
-import { CircleCheck, Target, BookOpen, Microscope, MessagesSquare, Quote, ArrowUpRight, ArrowLeft, ArrowRight, ChevronDown, ArrowDownRight } from 'lucide-react'
+import { CircleCheck, Target, BookOpen, FlaskConical, Scale, MessagesSquare, Quote, ArrowUpRight, ArrowLeft, ArrowRight, ChevronDown, ArrowDownRight } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { EDITORIAL_EASE, HeroFadeUp, ScrollReveal } from '@/components/motion/EditorialMotion'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui/card'
 import { HeroAmbientMesh } from './home/HeroAmbientMesh'
 import { isHistoryExample } from './historyDemo'
-import { COUNCIL_EXPERTS, COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
+import { COUNCIL_EXPERTS, COUNCIL_EXPERT_BY_ROLE, type ExpertIconKey } from '@/config/councilExperts'
 import { createApi, type Transcript } from '@/services/api'
 import { demoAssessment, demoOverview, demoTurns, dimensionNames } from '@/services/demoAssessment'
+
+const EXPERT_ICONS: Record<ExpertIconKey, typeof BookOpen> = {
+  research: BookOpen,
+  method: FlaskConical,
+  critical: Scale,
+}
+
+const INPUT_MODE_LABELS: Record<string, string> = {
+  CHAT: 'Văn bản',
+  VOICE: 'Giọng nói',
+}
 
 const label = 'text-xs font-semibold text-burgundy'
 const heading = 'text-xl font-bold tracking-tight sm:text-2xl'
@@ -36,8 +47,8 @@ function ReportTitle() {
 }
 
 const highlights = [
-  { id: 'D4', title: 'Điểm mạnh', icon: CircleCheck },
-  { id: 'D3', title: 'Điểm cần cải thiện', icon: Target },
+  { id: 'D4', title: 'Điểm mạnh', icon: CircleCheck, iconClass: 'text-status-success' },
+  { id: 'D3', title: 'Điểm cần cải thiện', icon: Target, iconClass: 'text-status-warning' },
 ] as const
 
 function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
@@ -46,16 +57,15 @@ function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
   return (
     <div className="grid items-center gap-7 lg:grid-cols-[0.8fr_1.2fr] lg:gap-10">
       <HeroFadeUp>
-        <ReportTitle />
-        <p className="mt-3 max-w-[46ch] text-sm leading-6 text-muted-foreground sm:text-base">
+        <p className="max-w-[46ch] text-sm leading-6 text-muted-foreground sm:text-base">
           Ví dụ minh họa · Dự báo nhu cầu tồn kho theo tuần
         </p>
-        <div className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm font-medium">
-          <a href="#transcript" className="editorial-link py-1 hover:text-primary">
+        <div className="mt-5 flex flex-wrap gap-x-5 gap-y-3 text-sm font-medium">
+          <a href="#transcript" className="editorial-link editorial-numeric py-1 hover:text-primary">
             <MessagesSquare size={16} aria-hidden="true" className="text-burgundy" />
             {turns.length} câu hỏi
           </a>
-          <a href="#rubric" className="editorial-link py-1 hover:text-primary">
+          <a href="#rubric" className="editorial-link editorial-numeric py-1 hover:text-primary">
             <BookOpen size={16} aria-hidden="true" className="text-burgundy" />
             {axes.length} tiêu chí
           </a>
@@ -68,7 +78,7 @@ function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
         <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
           <div>
             <p className={label}>Điểm tổng quan · DEMO</p>
-            <strong className="mt-1 block text-4xl font-semibold tracking-tight text-primary tabular-nums">{demoOverview}</strong>
+            <strong className="editorial-numeric mt-1 block text-4xl font-semibold tracking-tight text-primary">{demoOverview}</strong>
           </div>
           <section className="min-w-[12rem] flex-1">
             <h2 className={label}>Nhận xét hệ thống</h2>
@@ -76,10 +86,10 @@ function Overview({ onEvidence }: { onEvidence: (id: Criterion) => void }) {
           </section>
         </div>
         <div className="mt-5 grid gap-5 border-t pt-5 sm:grid-cols-2 sm:gap-8">
-          {highlights.map(({ id, title, icon: Icon }) => (
+          {highlights.map(({ id, title, icon: Icon, iconClass }) => (
             <section key={id} className="flex flex-col items-start">
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <Icon size={16} aria-hidden="true" className="text-burgundy" />{title}
+                <Icon size={16} aria-hidden="true" className={iconClass} />{title}
               </h3>
               <p className="mt-1.5 flex-1 text-sm leading-6 text-muted-foreground">{dimensions[id].rationale}</p>
               <button type="button" onClick={() => onEvidence(id)}
@@ -155,7 +165,7 @@ function Radar({ selected, select }: { selected: Criterion; select: (id: Criteri
                 className={'pointer-events-auto min-h-11 rounded-md px-1 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:px-2 sm:text-sm ' +
                   (selected === id ? 'bg-btn-primary text-primary-foreground' : 'hover:bg-muted')}>
                 <span className="mr-1 hidden text-[10px] opacity-85 sm:inline">{id}</span>{title}
-                <span className="mt-0.5 block tabular-nums">{demoAssessment.dimensions[id].score} / 4</span>
+                <span className="editorial-numeric mt-0.5 block">{demoAssessment.dimensions[id].score} / 4</span>
               </button>
             </dt>
             <dd className="sr-only">{id}</dd>
@@ -170,6 +180,8 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
   const reduced = useReducedMotion()
   const { score, rationale, evidence_turns } = demoAssessment.dimensions[id]
   const turn = demoTurns.find(item => item.turn_index === current)
+  const turnExpert = turn ? COUNCIL_EXPERT_BY_ROLE[turn.agent_role] : null
+  const TurnExpertIcon = turnExpert ? EXPERT_ICONS[turnExpert.iconKey] : null
   const related = axes.filter(axis => axis.id !== id && demoAssessment.dimensions[axis.id].evidence_turns.includes(current))
   return (
     <motion.div initial={reduced ? false : { opacity: 0, y: 5 }}
@@ -179,7 +191,7 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
           <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-burgundy">Tiêu chí {id} · Phiên mẫu</p>
           <h3 className="mt-2 text-lg font-bold tracking-tight sm:text-xl">{names[id]}</h3>
         </div>
-        <p className="shrink-0 text-sm font-medium text-muted-foreground"><strong className="text-3xl font-bold text-primary">{score}</strong> / 4</p>
+        <p className="editorial-numeric shrink-0 text-sm font-medium text-muted-foreground"><strong className="text-3xl font-bold text-primary">{score}</strong> / 4</p>
       </div>
       <p className="mt-3 text-sm leading-6">{rationale}</p>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-5">
@@ -187,16 +199,22 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
         <div className="flex gap-1">
           {evidence_turns.map(number => (
             <button key={number} type="button" aria-pressed={current === number} onClick={() => select(id, number)}
-              className="rounded-sm px-2.5 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-burgundy">
+              className="editorial-numeric rounded-sm px-2.5 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-burgundy">
               Câu {number}
             </button>
           ))}
         </div>
       </div>
-      {turn && (
+      {turn && turnExpert && TurnExpertIcon && (
         <motion.div key={current} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }}
           transition={{ duration: reduced ? 0 : 0.22 }} className="mt-3 text-sm leading-6">
-          <p className="mb-1 text-xs font-medium leading-5 text-burgundy">{COUNCIL_EXPERT_BY_ROLE[turn.agent_role].name} hỏi</p>
+          <p
+            style={{ color: `var(${turnExpert.accentVar})` }}
+            className="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold leading-5"
+          >
+            <TurnExpertIcon size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>{turnExpert.name} hỏi</span>
+          </p>
           <p className="font-medium">{turn.raw_ai_question}</p>
           <blockquote className="mt-3 flex items-start gap-3 rounded-sm bg-background p-4 text-muted-foreground">
             <Quote size={18} aria-hidden="true" className="mt-1 text-primary" />
@@ -220,11 +238,11 @@ function Evidence({ id, current, select }: { id: Criterion; current: number; sel
   )
 }
 
-const specialties = {
-  RESEARCH_AGENT: { title: 'Nội dung', icon: BookOpen },
-  METHOD_AGENT: { title: 'Phương pháp', icon: Microscope },
-  CRITICAL_REVIEWER: { title: 'Lập luận', icon: MessagesSquare },
-}
+const shortTitles = {
+  RESEARCH_AGENT: 'Nội dung',
+  METHOD_AGENT: 'Phương pháp',
+  CRITICAL_REVIEWER: 'Lập luận',
+} as const
 
 // Explanatory copy for the fixed example only. Scores and cited turns come from the rubric fixture.
 const answerNotes: Record<string, Partial<Record<Criterion, string>>> = {
@@ -262,23 +280,35 @@ function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: num
           <div role="group" aria-label="Chọn chuyên gia" className="mt-6 grid max-w-md grid-cols-3 items-start gap-1 sm:gap-3">
             {COUNCIL_EXPERTS.map((member, i) => {
               const active = i === index
-              const { title, icon: Icon } = specialties[member.id]
+              const Icon = EXPERT_ICONS[member.iconKey]
+              const accent = `var(${member.accentVar})`
+              const soft = `var(${member.softVar})`
               return (
                 <button key={member.id} type="button" aria-controls="council-feedback"
                   aria-pressed={active} aria-label={member.name}
                   onClick={() => setIndex(i)}
                   className="group relative flex flex-col items-center gap-3 pb-3 text-[11px] font-semibold sm:text-sm">
-                  <span className={'grid size-12 place-items-center rounded-full border transition-colors duration-200 sm:size-14 ' +
-                    (active ? 'border-btn-primary bg-btn-primary text-primary-foreground shadow-sm' :
-                      'border-border-strong bg-card text-burgundy group-hover:border-primary group-hover:text-primary')}>
-                    <Icon size={23} strokeWidth={1.65} aria-hidden="true" />
+                  <span
+                    style={
+                      active
+                        ? { borderColor: accent, backgroundColor: soft, color: accent }
+                        : { color: accent }
+                    }
+                    className={'grid size-12 place-items-center rounded-full border transition-colors duration-200 sm:size-14 ' +
+                      (active ? 'shadow-surface' : 'border-border-strong bg-card group-hover:bg-muted/50')}
+                  >
+                    <Icon size={22} strokeWidth={1.7} aria-hidden="true" />
                   </span>
-                  <span className={active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}>
-                    {title}
+                  <span
+                    style={active ? { color: accent } : undefined}
+                    className={active ? 'font-bold' : 'text-muted-foreground group-hover:text-foreground'}
+                  >
+                    {shortTitles[member.id]}
                   </span>
                   {active && <motion.span aria-hidden="true" layoutId="active-council-expert"
+                    style={{ backgroundColor: accent }}
                     transition={{ duration: reduced ? 0 : 0.26, ease: EDITORIAL_EASE }}
-                    className="absolute bottom-0 h-0.5 w-8 bg-primary" />}
+                    className="absolute bottom-0 h-0.5 w-8" />}
                 </button>
               )
             })}
@@ -287,9 +317,17 @@ function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: num
             <motion.div key={turn.turn_id} initial={reduced ? false : { opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: EDITORIAL_EASE }}
               className="mt-6 border-t pt-5">
-              <p className={label}>Câu {turn.turn_index} · {expert.name}</p>
+              <p
+                style={{ color: `var(${expert.accentVar})` }}
+                className="editorial-numeric text-xs font-semibold"
+              >
+                Câu {turn.turn_index} · {expert.name}
+              </p>
               <h3 className="mt-2 text-lg font-semibold leading-snug tracking-tight">{turn.raw_ai_question}</h3>
-              <blockquote className="mt-4 rounded-sm border-l-2 border-primary bg-card px-5 py-4 text-sm leading-6">
+              <blockquote
+                style={{ borderLeftColor: `var(${expert.accentVar})` }}
+                className="mt-4 rounded-sm border border-border border-l-2 bg-card px-5 py-4 text-sm leading-6 shadow-surface"
+              >
                 <p className="mb-1.5 text-xs font-semibold text-burgundy">Câu trả lời của sinh viên</p>
                 {turn.student_answer ?? 'Chưa trả lời'}
               </blockquote>
@@ -316,7 +354,7 @@ function CouncilFeedback({ onEvidence }: { onEvidence: (id: Criterion, turn: num
                           className="group flex w-full items-center gap-2 text-left text-sm font-semibold transition-colors hover:text-primary">
                           <span className="text-xs font-bold text-primary">{id}</span>
                           <span className="flex-1">{names[id]}</span>
-                          <span className="shrink-0 text-lg tabular-nums text-burgundy">
+                          <span className="editorial-numeric shrink-0 text-lg text-burgundy">
                             {score}<span className="text-xs font-normal text-muted-foreground"> / 4</span>
                           </span>
                           <ArrowUpRight size={15} aria-hidden="true" className="text-burgundy transition-transform motion-safe:group-hover:-translate-y-0.5" />
@@ -357,7 +395,7 @@ function RubricExample() {
     <>
       <Overview onEvidence={showEvidence} />
       <ScrollReveal id="rubric" delay={0.12} className="mt-9">
-        <Card className="grid shadow-[0_16px_42px_-30px_rgba(64,12,22,0.4)] lg:grid-cols-[0.95fr_1.05fr] dark:shadow-black/40">
+        <Card className="grid border-t-2 border-t-primary shadow-elevated lg:grid-cols-[0.95fr_1.05fr]">
           <div className="min-w-0 border-b bg-[radial-gradient(ellipse_at_center,var(--adc-mesh-rose),transparent_72%)] py-6 sm:px-5 lg:border-r lg:border-b-0">
             <div className="mb-5 text-center">
               <h2 className={heading}>Đánh giá theo tiêu chí</h2>
@@ -381,12 +419,20 @@ function RubricExample() {
 function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
   const [expanded, setExpanded] = useState(true)
   const answerId = useId()
+  const expert = COUNCIL_EXPERT_BY_ROLE[turn.agent_role]
+  const ExpertIcon = EXPERT_ICONS[expert.iconKey]
+  const accent = `var(${expert.accentVar})`
   return (
     <li className="grid gap-y-2 py-6 [overflow-wrap:anywhere] lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-x-8">
-      <p className="text-xs font-medium leading-5 text-muted-foreground lg:row-span-2">
-        <span className="mr-2 font-semibold text-burgundy lg:mb-1 lg:block">Câu {turn.turn_index}</span>
-        {COUNCIL_EXPERT_BY_ROLE[turn.agent_role].name}
-      </p>
+      <div className="text-xs font-medium leading-5 text-muted-foreground lg:row-span-2">
+        <span style={{ color: accent }} className="editorial-numeric mr-2 font-bold lg:mb-1 lg:block">
+          Câu {turn.turn_index}
+        </span>
+        <span style={{ color: accent }} className="inline-flex items-center gap-1.5 font-semibold">
+          <ExpertIcon size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>{expert.name}</span>
+        </span>
+      </div>
       <p>
         <button type="button" aria-expanded={expanded} aria-controls={answerId}
           onClick={() => setExpanded(open => !open)}
@@ -395,8 +441,10 @@ function TranscriptEntry({ turn }: { turn: typeof demoTurns[number] }) {
           <ChevronDown aria-hidden="true" size={18} className={'mt-1 text-burgundy transition-transform ' + (expanded ? 'rotate-180' : '')} />
         </button>
       </p>
-      <div id={answerId} hidden={!expanded} className="mt-1 max-w-[80ch] border-l-2 pl-4 text-sm leading-6 text-muted-foreground">
-        <strong className="text-xs font-semibold">Sinh viên {turn.input_mode && '· ' + turn.input_mode}</strong>
+      <div id={answerId} hidden={!expanded} className="editorial-prose mt-1 border-l-2 pl-4 text-sm text-muted-foreground">
+        <strong className="text-xs font-semibold">
+          Sinh viên{turn.input_mode && ' · ' + (INPUT_MODE_LABELS[turn.input_mode] ?? turn.input_mode)}
+        </strong>
         <p className="mt-1 whitespace-pre-wrap">{turn.student_answer ?? 'Chưa trả lời'}</p>
       </div>
     </li>
@@ -432,32 +480,44 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
     return () => { active = false }
   }, [id, example])
 
-  if (error) return <><ReportTitle /><p role="alert">Không tìm thấy phiên phản biện. Hãy kiểm tra lại liên kết hoặc mở phiên gần đây.</p></>
-  if (!empty && !session) return <><ReportTitle /><p role="status">Đang tải kết quả…</p></>
+  if (error) {
+    return (
+      <p role="alert" className="rounded-sm border-l-2 border-status-danger bg-status-danger-soft px-4 py-3 text-sm font-medium text-status-danger">
+        Không tìm thấy phiên phản biện. Hãy kiểm tra lại liên kết hoặc mở phiên gần đây.
+      </p>
+    )
+  }
+  if (!empty && !session) return <p role="status" className="py-4 text-sm text-muted-foreground">Đang tải kết quả…</p>
   if (session && session.status !== 'COMPLETED') return (
-    <><ReportTitle /><p>Phiên này chưa có kết quả. <Link to={'/defense/' + session.session_id} className="editorial-link text-primary">Xem phiên</Link></p></>
+    <p className="rounded-sm border-l-2 border-status-warning bg-status-warning-soft px-4 py-3 text-sm text-foreground">
+      Phiên này chưa có kết quả. <Link to={'/defense/' + session.session_id} className="editorial-link font-semibold text-primary">Xem phiên</Link>
+    </p>
   )
   const turns = session?.turns ?? demoTurns
   return (
     <>
-      {session ? <>
-        <ReportTitle />
-        <p className="mt-5 text-base leading-7">
-          {isHistoryExample(session.thesis_id)
-            ? 'Lịch sử hỏi đáp bên dưới thuộc phiên mẫu đã chọn. Phiên mẫu này chưa có đánh giá.'
-            : 'Chưa có đánh giá cho phiên này. Bạn có thể xem lại từng câu hỏi và câu trả lời bên dưới.'}
-        </p>
-        <Link
-          className="editorial-link mt-4 text-sm font-semibold text-primary"
-          to={'/result?example=rubric&from=' + encodeURIComponent(session.session_id)}
-        >
-          Xem ví dụ chấm điểm một phiên khác <ArrowRight size={16} aria-hidden="true" />
-        </Link>
-      </> : <RubricExample />}
+      {session ? (
+        <section className="rounded-sm border border-border border-l-2 border-l-status-info bg-card p-5 shadow-surface sm:p-6">
+          <h2 className="text-base font-bold tracking-tight text-foreground sm:text-lg">
+            {isHistoryExample(session.thesis_id) ? 'Phiên mẫu chưa có đánh giá' : 'Chưa có đánh giá cho phiên này'}
+          </h2>
+          <p className="editorial-prose mt-2 text-sm text-muted-foreground sm:text-[15px]">
+            {isHistoryExample(session.thesis_id)
+              ? 'Lịch sử hỏi đáp bên dưới thuộc phiên mẫu đã chọn. Phiên mẫu này chưa có đánh giá.'
+              : 'Chưa có đánh giá cho phiên này. Bạn có thể xem lại từng câu hỏi và câu trả lời bên dưới.'}
+          </p>
+          <Link
+            className="editorial-link mt-4 text-sm font-semibold text-primary"
+            to={'/result?example=rubric&from=' + encodeURIComponent(session.session_id)}
+          >
+            Xem ví dụ chấm điểm một phiên khác <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        </section>
+      ) : <RubricExample />}
       <ScrollReveal id="transcript" tabIndex={-1} viewport={{ once: true, amount: 'some' }} className="mt-12 border-t border-border-strong pt-7">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className={heading}>Lịch sử hỏi đáp</h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="editorial-numeric text-xs text-muted-foreground">
             {session ? new Date(session.started_at).toLocaleString('vi-VN') : 'Phiên mẫu'} · {turns.length} lượt
           </p>
         </div>
@@ -472,13 +532,30 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
   )
 }
 
-export function StudentResultPage({ id, example }: { id: string | null; example: boolean }) {
+export function StudentResultPage({
+  id,
+  example,
+  backLink,
+  headerAside,
+}: {
+  id: string | null
+  example: boolean
+  backLink?: ReactNode
+  headerAside?: ReactNode
+}) {
   return (
-    <article className="relative isolate mx-auto max-w-6xl">
+    <article className="relative isolate mx-auto min-w-0 max-w-6xl">
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 opacity-50 [mask-image:radial-gradient(ellipse_at_38%_45%,black_10%,transparent_72%)]">
         <HeroAmbientMesh />
       </div>
-      <SessionResult key={example ? "example:rubric" : "session:" + id} id={id} example={example} />
+      <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          {backLink && <div className="mb-3">{backLink}</div>}
+          <ReportTitle />
+        </div>
+        {headerAside && <div className="w-full min-w-0 sm:w-auto">{headerAside}</div>}
+      </div>
+      <SessionResult key={example ? 'example:rubric' : 'session:' + id} id={id} example={example} />
       <Link to="/" className="editorial-link mt-8 text-sm font-semibold text-primary"><ArrowLeft size={16} aria-hidden="true" /> Về trang tải tài liệu</Link>
     </article>
   )

@@ -46,10 +46,10 @@ function ResultSheet({ result, lecturer }: { result: StudentReviewResult; lectur
     </h2>
     <dl className="mt-6 flex flex-wrap gap-x-12 gap-y-4 border-y py-5 text-[15px] [&_dt]:mb-1 [&_dt]:text-sm [&_dt]:text-muted-foreground">
       <div><dt>Sinh viên</dt><dd>{displayText(result.student_name) || 'Chưa có dữ liệu'}</dd></div>
-      <div><dt>Thời gian phản biện</dt><dd><time dateTime={result.started_at}>{formatDate(result.started_at)}</time></dd></div>
-      <div><dt>Số lượt phản biện</dt><dd>{result.turn_count}</dd></div>
+      <div><dt>Thời gian phản biện</dt><dd><time className="editorial-numeric" dateTime={result.started_at}>{formatDate(result.started_at)}</time></dd></div>
+      <div><dt>Số lượt phản biện</dt><dd className="editorial-numeric">{result.turn_count}</dd></div>
     </dl>
-    {status !== 'APPROVED' && <p className="mt-6 max-w-prose border-l-2 border-primary pl-4 text-[15px] leading-7">
+    {status !== 'APPROVED' && <p className="mt-6 max-w-prose rounded-sm border-l-2 border-status-warning bg-status-warning-soft px-4 py-3 text-[15px] leading-7 text-foreground">
       {status === 'NEEDS_REVIEW' ? 'Phiên phản biện đang được giảng viên yêu cầu xem lại.'
         : 'Kết quả hiện tại là đánh giá sơ bộ của AI. Giảng viên đang xem xét và sẽ xác nhận kết quả chính thức.'}
     </p>}
@@ -94,7 +94,11 @@ export function ReviewResultPage({ store = catalogue }: { store?: ReturnType<typ
       <Link to={practiceResultPath(sourceSessionId)} className="editorial-link mb-5 text-sm font-semibold text-primary">Về phiên luyện tập</Link>
     )}
     <Card className="border-t-2 border-t-primary p-5 sm:p-10">
-      {result ? <ResultSheet result={result} lecturer={role === 'LECTURER'} /> : <p role="alert">{message}</p>}
+      {result ? <ResultSheet result={result} lecturer={role === 'LECTURER'} /> : (
+        <p role="alert" className="rounded-sm border-l-2 border-status-danger bg-status-danger-soft px-4 py-3 text-sm font-medium text-status-danger">
+          {message}
+        </p>
+      )}
     </Card>
   </div>
 }
@@ -107,7 +111,7 @@ function ReviewPicker({ sessions, value, sourceSessionId }: {
   const [, setParams] = useSearchParams()
   return <label className="grid w-full min-w-0 gap-2 text-sm font-medium sm:w-72">
     Hồ sơ mẫu của hội đồng
-    <select className="min-h-11 w-full min-w-0 rounded-sm border bg-card px-3 focus-visible:outline-2 focus-visible:outline-primary"
+    <select className="min-h-11 w-full min-w-0 rounded-sm border bg-card px-3 shadow-surface focus-visible:outline-2 focus-visible:outline-primary"
       value={value} onChange={e => {
         const next: Record<string, string> = { sessionId: e.target.value }
         if (sourceSessionId) next.from = sourceSessionId
@@ -129,7 +133,11 @@ export function ResultPage() {
   const examples = params.getAll('example')
   const rubricExample = examples.length === 1 && examples[0] === 'rubric' && id === null && role === 'STUDENT'
   if (ids.length > 1 || id === '' || (examples.length > 0 && !rubricExample)) {
-    return <p role="alert">Liên kết kết quả không hợp lệ. <Link to="/result" className="underline">Về kết quả</Link></p>
+    return (
+      <p role="alert" className="mx-auto max-w-6xl rounded-sm border-l-2 border-status-danger bg-status-danger-soft px-4 py-3 text-sm font-medium text-status-danger">
+        Liên kết kết quả không hợp lệ. <Link to="/result" className="underline">Về kết quả</Link>
+      </p>
+    )
   }
 
   // Only known review fixtures use the local HITL workflow. Other student IDs stay in the practice store.
@@ -139,11 +147,16 @@ export function ResultPage() {
   const sourceSessionId = rubricExample
     ? parseSourceSessionId(params)
     : (id && SAFE_SESSION_ID_RE.test(id) && !fixtureIds.has(id) ? id : null)
-  return <>
-    <div className="mx-auto mb-6 flex max-w-6xl flex-wrap items-end justify-end gap-4">
-      {rubricExample && <Link to={practiceResultPath(sourceSessionId)} className="editorial-link mr-auto text-sm text-primary">Về phiên luyện tập</Link>}
-      <ReviewPicker sessions={fixtures} value="" sourceSessionId={sourceSessionId} />
-    </div>
-    <StudentResultPage id={id} example={rubricExample} />
-  </>
+  return (
+    <StudentResultPage
+      id={id}
+      example={rubricExample}
+      backLink={rubricExample ? (
+        <Link to={practiceResultPath(sourceSessionId)} className="editorial-link text-sm font-semibold text-primary">
+          Về phiên luyện tập
+        </Link>
+      ) : undefined}
+      headerAside={<ReviewPicker sessions={fixtures} value="" sourceSessionId={sourceSessionId} />}
+    />
+  )
 }
