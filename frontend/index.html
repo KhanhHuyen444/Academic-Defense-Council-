@@ -5,6 +5,19 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#F5F1EB" />
+    <script>
+      // Resolve the saved palette before the first paint, even on a slow bundle load.
+      const root = document.documentElement
+      let theme = 'light'
+      try {
+        if (localStorage.getItem('adc.demo.theme') === 'dark') theme = 'dark'
+      } catch { /* Storage may be blocked. */ }
+      root.dataset.theme = theme
+      root.classList.toggle('dark', theme === 'dark')
+      root.style.colorScheme = theme
+      document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#151112' : '#F5F1EB'
+    </script>
+    <style>html { background: #F5F1EB } html.dark { background: #151112 }</style>
     <title>Hội đồng phản biện học thuật ảo</title>
   </head>
   <body>

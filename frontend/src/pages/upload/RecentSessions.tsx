@@ -1,38 +1,16 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { Card } from '@/components/ui/card'
-import type { createApi, SessionSummary } from '@/services/api'
+import type { createApi } from '@/services/api'
 import { cn } from '@/lib/utils'
-import { uploadError } from './uploadErrors'
-
-const labels = {
-  ACTIVE: 'Đang diễn ra',
-  COMPLETED: 'Đã kết thúc',
-  FAILED_SYSTEM: 'Lỗi hệ thống',
-}
+import { labels, useRecentSessions } from './useRecentSessions'
+import { isHistoryExample } from '../historyDemo'
 
 const time = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 
 export function RecentSessions({ api }: { api: ReturnType<typeof createApi> }) {
-  const [sessions, setSessions] = useState<SessionSummary[]>()
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    const timer = setTimeout(async () => {
-      try {
-        const list = await api.getRecentSessions()
-        if (active) setSessions(list)
-      } catch (e) {
-        if (active) setError(uploadError(e, 'Không thể tải danh sách phiên gần đây.'))
-      }
-    }, 0)
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [api])
+  const { sessions: recent, error } = useRecentSessions(api)
+  const sessions = recent?.filter(session => !isHistoryExample(session.thesis_id))
 
   return (
     <Card id="phien-gan-day" className="min-w-0 overflow-hidden scroll-mt-8">

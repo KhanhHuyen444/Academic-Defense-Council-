@@ -33,6 +33,11 @@ const widths = [320,390,768,1024,1280,1440]
 async function layout(p, selector) {
   for (const width of widths) {
     await p.setViewportSize({ width, height: 880 })
+    // Motion can still be translating the incoming route when the viewport changes.
+    await p.waitForFunction(() => {
+      const main = globalThis.document.querySelector('main')
+      return main && main.scrollWidth <= main.clientWidth
+    }, undefined, { timeout: 2000 })
     const sizes = await p.locator('html, header, main, ' + selector).evaluateAll(nodes =>
       nodes.filter(el => el.getClientRects().length).map(el => [el.tagName, el.scrollWidth, el.clientWidth]))
     for (const [tag, scroll, client] of sizes) assert.ok(scroll <= client, tag+' overflow at '+width)
@@ -77,6 +82,7 @@ async function journey(t, server) {
   assert.equal(initial.docs.length,1)
   assert.match(initial.docs[0].id,uuid)
   assert.deepEqual(initial.sessions,[])
+  await p.getByRole('checkbox',{name:/Tôi xác nhận đề tài/}).check()
   await button(p,'Bắt đầu phản biện').click()
   const input = p.getByRole('textbox',{name:/Câu trả lời/})
   await input.waitFor()
@@ -110,26 +116,28 @@ async function journey(t, server) {
       const item=list.nth(i)
       assert.equal(await item.locator('time').getAttribute('datetime'),q.created)
       assert.ok((await item.innerText()).includes('Câu '+(i+1)))
-      const question=await item.locator(':scope > p').first().textContent()
-      assert.match(question,/^\[DEMO\] .+\?$/)
+      const question=await item.locator(':scope > article > p').first().textContent()
+      assert.match(question,/^.+\?$/)
+      assert.ok(!question.startsWith('[DEMO]'))
+      assert.match(await p.locator('main header').innerText(),/DEMO/)
       const identity=[q.id,q.created,question]
       if (!seen[i]) seen.push(identity)
       assert.deepEqual(identity,seen[i])
-      assert.match(await item.locator('blockquote').innerText(),/DEMO · Trang 1[\s\S]+Không lấy từ PDF/)
+      assert.equal(await item.locator('article details, blockquote').count(),0)
       if(q.answer){
         assert.equal(await item.locator('strong + p').textContent(),q.answer.student_answer)
-        assert.equal(await item.locator('strong').textContent(),'Sinh viên · '+q.answer.input_mode)
+        assert.equal(await item.locator('strong').textContent(),q.answer.input_mode === 'VOICE' ? 'Sinh viên · Giọng nói' : 'Sinh viên')
       } else assert.equal(await item.locator('strong').count(),0)
     }
     if(ended){
       assert.ok(Date.parse(s.ended)>=time)
       await p.getByText(/Đã kết thúc · Chỉ đọc/).waitFor()
-      for(const name of ['Mic (V1 Stub)','Gửi câu trả lời']) assert.ok(await button(p,name).isDisabled())
+      for(const name of ['Mic mô phỏng','Gửi câu trả lời']) assert.ok(await button(p,name).isDisabled())
       assert.equal(await button(p,'Kết thúc phiên phản biện').count(),0)
     } else {
       assert.equal(s.ended,null)
-      await p.getByText('Đang chờ trả lời').waitFor()
-      assert.ok((await p.locator('li[aria-current=true]').innerText()).includes(agents[answers.length%3]))
+      await p.locator('#current-question').waitFor()
+      assert.equal(await p.locator('li[aria-current=true]').getAttribute('data-agent'),agents[answers.length%3])
     }
     return data
   }
@@ -142,7 +150,7 @@ async function journey(t, server) {
   }
   await verify()
   await answer('  Mục tiêu DEMO\n'+ 'Đ'.repeat(600))
-  await button(p,'Mic (V1 Stub)').click()
+  await button(p,'Mic mô phỏng').click()
   const text=await input.inputValue()
   assert.match(text,/^\[Voice Mock\]/)
   await verify()
@@ -164,7 +172,7 @@ async function journey(t, server) {
   await p.getByText('Tiếp tục',{exact:true}).click()
   assert.deepEqual(await verify(),active)
   const last=await answer('Tiếp tục sau khi tải lại.')
-  await layout(p,'ol, blockquote, ul, textarea')
+  await layout(p,'ol, article, ul, textarea')
   const end=button(p,'Kết thúc phiên phản biện')
   await end.press('Enter')
   const dialog=p.getByRole('dialog')

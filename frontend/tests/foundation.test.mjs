@@ -69,7 +69,8 @@ test('Frontend Foundation · Chrome', async t => {
     await heading('Phiên phản biện')
     await page.reload()
     await heading('Phiên phản biện')
-    assert.equal(await page.locator('main code').textContent(), param)
+    assert.equal(new URL(page.url()).pathname, '/defense/' + param)
+    assert.match(await page.getByRole('alert').innerText(), /không hợp lệ/)
   })
   await t.test('Desktop, tablet and mobile layouts fit the viewport', async () => {
     for (const width of [1440, 1280, 1024, 768, 390, 320]) {

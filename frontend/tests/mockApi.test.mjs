@@ -81,7 +81,7 @@ test('Upload progress, metadata DTO and processing survive a new client without 
   advance(300)
   const ready = await connect().getDocumentStatus(thesis_id)
   assert.equal(ready.status,'READY')
-  assert.ok(Number.isSafeInteger(ready.total_pages) && ready.total_pages>0)
+  assert.equal(ready.total_pages,null) // Header-only fixture has no page tree.
   assert.deepEqual(Object.keys(ready.domain_context).sort(),
     ['field','key_objectives','methodology','summary','technologies','thesis_id','topic'])
   assert.equal(ready.domain_context.thesis_id,thesis_id)

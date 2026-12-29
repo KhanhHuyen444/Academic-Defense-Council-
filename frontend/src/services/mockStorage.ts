@@ -8,6 +8,7 @@ export interface Doc {
   processing: number
   finish: number
   failed: boolean
+  total_pages?: number | null // Absent on documents uploaded before page counting.
 }
 export interface Turn {
   id: string
@@ -52,7 +53,13 @@ function valid(value: unknown): value is Data {
     return true
   }
   for (const doc of value.docs) {
-    if (!record(doc, ['id','processing','finish','failed']) || !unique(doc.id) ||
+    const keys = ['id','processing','finish','failed']
+    if (doc && Object.hasOwn(doc, 'total_pages')) {
+      keys.push('total_pages')
+      const count = doc.total_pages
+      if (count !== null && (!Number.isSafeInteger(count) || count <= 0)) return false
+    }
+    if (!record(doc, keys) || !unique(doc.id) ||
       typeof doc.failed !== 'boolean' || typeof doc.processing !== 'number' || typeof doc.finish !== 'number' ||
       !Number.isSafeInteger(doc.processing) || !Number.isSafeInteger(doc.finish) ||
       doc.processing < 0 || doc.finish < doc.processing) return false

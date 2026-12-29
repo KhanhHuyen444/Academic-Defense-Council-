@@ -16,18 +16,13 @@ function applyDomTheme(theme: ThemeMode) {
   root.classList.toggle('dark', theme === 'dark')
   root.dataset.theme = theme
   root.style.colorScheme = theme
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue('--adc-bg').trim()
 }
 
 function initialTheme(): ThemeMode {
-  try {
-    const saved = localStorage.getItem(storageKey)
-    const resolved: ThemeMode = saved === 'dark' ? 'dark' : 'light'
-    applyDomTheme(resolved)
-    return resolved
-  } catch {
-    applyDomTheme('light')
-    return 'light'
-  }
+  return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+    ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -39,7 +34,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   function setTheme(next: ThemeMode) {
     setThemeState(next)
-    applyDomTheme(next)
     try {
       localStorage.setItem(storageKey, next)
     } catch {
