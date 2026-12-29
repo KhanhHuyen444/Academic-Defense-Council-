@@ -1,6 +1,13 @@
+import { BookOpen, FlaskConical, Scale } from 'lucide-react'
 import { DefenseLogo } from '@/components/brand/DefenseLogo'
 import { ScrollReveal } from '@/components/motion/EditorialMotion'
-import { COUNCIL_EXPERTS } from '@/config/councilExperts'
+import { COUNCIL_EXPERTS, type ExpertIconKey } from '@/config/councilExperts'
+
+const EXPERT_ICONS: Record<ExpertIconKey, typeof BookOpen> = {
+  research: BookOpen,
+  method: FlaskConical,
+  critical: Scale,
+}
 
 function preventOrphanEnding(text: string) {
   const parts = text.trim().split(/\s+/)
@@ -34,19 +41,43 @@ export function CouncilOverviewStrip() {
           </div>
 
           <div className="grid gap-6 sm:grid-cols-3 lg:gap-7">
-            {COUNCIL_EXPERTS.map(expert => (
-              <article
-                key={expert.id}
-                className="border-t-2 border-foreground pt-4"
-              >
-                <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground xl:text-[15.5px]">
-                  {preventOrphanEnding(expert.name)}
-                </h3>
-                <p className="mt-2 text-sm leading-[1.65] text-muted-foreground">
-                  {preventOrphanEnding(expert.description)}
-                </p>
-              </article>
-            ))}
+            {COUNCIL_EXPERTS.map(expert => {
+              const Icon = EXPERT_ICONS[expert.iconKey]
+              const accent = `var(${expert.accentVar})`
+              const soft = `var(${expert.softVar})`
+              return (
+                <article
+                  key={expert.id}
+                  style={{ borderTopColor: accent }}
+                  className="border-t-2 pt-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      style={{ color: accent, backgroundColor: soft }}
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm"
+                    >
+                      <Icon size={15} strokeWidth={1.75} />
+                    </span>
+                    <p
+                      style={{ color: accent }}
+                      className="text-xs font-semibold tracking-[0.02em]"
+                    >
+                      {expert.roleLabel}
+                    </p>
+                  </div>
+                  <h3
+                    style={{ color: accent }}
+                    className="mt-3 text-[15px] font-semibold tracking-[-0.015em] xl:text-[15.5px]"
+                  >
+                    {preventOrphanEnding(expert.name)}
+                  </h3>
+                  <p className="mt-2 text-sm leading-[1.65] text-muted-foreground">
+                    {preventOrphanEnding(expert.description)}
+                  </p>
+                </article>
+              )
+            })}
           </div>
         </div>
       </ScrollReveal>

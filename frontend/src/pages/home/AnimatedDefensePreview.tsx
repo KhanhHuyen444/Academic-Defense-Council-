@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Pause, Play } from 'lucide-react'
+import { BookOpen, FlaskConical, Pause, Play, Scale } from 'lucide-react'
 import { AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { EDITORIAL_EASE } from '@/components/motion/EditorialMotion'
-import { COUNCIL_EXPERTS } from '@/config/councilExperts'
+import { COUNCIL_EXPERTS, type ExpertIconKey } from '@/config/councilExperts'
 import { cn } from '@/lib/utils'
 
 const CYCLE_DURATION_MS = 7500
+
+const EXPERT_ICONS: Record<ExpertIconKey, typeof BookOpen> = {
+  research: BookOpen,
+  method: FlaskConical,
+  critical: Scale,
+}
 
 export function AnimatedDefensePreview() {
   const reduced = useReducedMotion()
@@ -59,6 +65,7 @@ export function AnimatedDefensePreview() {
   }, [isRunning, activeIndex, progress])
 
   const expert = COUNCIL_EXPERTS[activeIndex]
+  const ActiveIcon = EXPERT_ICONS[expert.iconKey]
 
   function selectExpert(nextIndex: number) {
     elapsedRef.current = 0
@@ -149,6 +156,7 @@ export function AnimatedDefensePreview() {
       >
         {COUNCIL_EXPERTS.map((item, idx) => {
           const isSelected = idx === activeIndex
+          const TabIcon = EXPERT_ICONS[item.iconKey]
           return (
             <button
               key={item.id}
@@ -167,8 +175,8 @@ export function AnimatedDefensePreview() {
                 'relative flex min-h-[4.75rem] cursor-pointer items-center px-5 py-3 text-left text-[13px] leading-snug transition-colors duration-250 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white sm:px-4 sm:py-3.5',
                 idx > 0 && 'border-t border-white/15 sm:border-t-0 sm:border-l',
                 isSelected
-                  ? 'font-semibold text-white'
-                  : 'font-normal text-[#F5E3E6] hover:bg-[#7D2232]/75 hover:text-white',
+                  ? 'font-semibold text-[#FCFBF8]'
+                  : 'font-normal text-[#F5E3E6] hover:bg-[#7D2232]/75 hover:text-[#FCFBF8]',
               )}
             >
               {isSelected && (
@@ -179,12 +187,20 @@ export function AnimatedDefensePreview() {
                   aria-hidden="true"
                 />
               )}
-              <span className="relative z-10 block">{item.name}</span>
+              <span className="relative z-10 flex items-start gap-2.5">
+                <TabIcon
+                  size={15}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className={cn('mt-0.5 shrink-0', isSelected ? 'text-[#FCFBF8]' : 'text-[#F5E3E6]/90')}
+                />
+                <span>{item.name}</span>
+              </span>
               {isSelected && (
                 <motion.span
                   layoutId="defense-preview-agent-rule"
                   transition={{ duration: reduced ? 0 : 0.28, ease: EDITORIAL_EASE }}
-                  className="absolute right-0 bottom-0 left-0 z-20 h-[3px] bg-white"
+                  className="absolute right-0 bottom-0 left-0 z-20 h-[3px] bg-[#FCFBF8]"
                   aria-hidden="true"
                 />
               )}
@@ -218,7 +234,13 @@ export function AnimatedDefensePreview() {
             transition={{ duration: reduced ? 0 : 0.28, ease: EDITORIAL_EASE }}
             className="w-full"
           >
-            <blockquote className="text-lg font-medium leading-[1.62] tracking-[-0.01em] text-white sm:text-[1.3125rem] sm:leading-[1.58]">
+            <div className="mb-4">
+              <span className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--adc-speaking-border)] bg-[var(--adc-speaking-bg)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.02em] text-[var(--adc-speaking-fg)]">
+                <ActiveIcon size={13} strokeWidth={1.85} aria-hidden="true" />
+                <span>Câu hỏi minh họa</span>
+              </span>
+            </div>
+            <blockquote className="text-lg font-medium leading-[1.62] tracking-[-0.01em] text-[#FCFBF8] sm:text-[1.3125rem] sm:leading-[1.58]">
               “{expert.sampleQuestion}”
             </blockquote>
           </motion.div>
