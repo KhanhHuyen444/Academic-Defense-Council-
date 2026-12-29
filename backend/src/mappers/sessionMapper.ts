@@ -78,7 +78,7 @@ export function mapCreateSession(row: SessionRow, current: TurnRow): CreateSessi
   const turn = mapDefenseTurn(current);
   requireData(base.status === 'ACTIVE' && base.condition === 'C' &&
     current.sessionId.toLowerCase() === row.id.toLowerCase() && turn.turn_index === 1 &&
-    turn.strategy === 'OPENING' && turn.student_answer === undefined && !turn.evidence_chunks.length);
+    turn.strategy === 'OPENING' && turn.student_answer === undefined);
   return { ...base, current_turn: turn };
 }
 
@@ -89,7 +89,7 @@ export function mapSubmitTurn(row: SessionRow, answered: TurnRow, next: TurnRow)
   requireData(status === 'ACTIVE' && answered.sessionId.toLowerCase() === session_id.toLowerCase() &&
     next.sessionId.toLowerCase() === session_id.toLowerCase() && a.student_answer !== undefined &&
     n.student_answer === undefined && n.turn_index === a.turn_index + 1 &&
-    n.turn_id.toLowerCase() !== a.turn_id.toLowerCase() && !a.evidence_chunks.length && !n.evidence_chunks.length);
+    n.turn_id.toLowerCase() !== a.turn_id.toLowerCase());
   return { session_id, status, answered_turn: a, next_turn: n };
 }
 

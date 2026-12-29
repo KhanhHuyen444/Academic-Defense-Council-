@@ -1,0 +1,480 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createDefenseApiClient, DefenseApiError } from '../dist/clients/defenseApiClient.js';
+
+const sessionId = '10000000-0000-4000-8000-000000000001';
+const thesisId = '20000000-0000-4000-8000-000000000001';
+const otherId = '99999999-9999-4999-8999-999999999999';
+const turn1Id = '30000000-0000-4000-8000-000000000001';
+const turn2Id = '30000000-0000-4000-8000-000000000002';
+const chunk1Id = '40000000-0000-4000-8000-000000000001';
+const chunk2Id = '40000000-0000-4000-8000-000000000002';
+const callStartId = '50000000-0000-4000-8000-000000000001';
+const callClsId = '50000000-0000-4000-8000-000000000002';
+const callRetryId = '50000000-0000-4000-8000-000000000003';
+const callQ2Id = '50000000-0000-4000-8000-000000000004';
+
+const domainContext = (tid = thesisId) => ({
+  thesis_id: tid,
+  field: 'Hệ thống thông tin quản lý',
+  topic: 'Dự báo nhu cầu tồn kho bằng XGBoost',
+  technologies: ['FastAPI', 'PostgreSQL', 'XGBoost'],
+  methodology: 'Design Science Research',
+  key_objectives: ['Giảm sai lệch tồn kho'],
+  summary: 'Tóm tắt khóa luận hợp lệ.',
+});
+
+const startRequest = () => ({
+  session_id: sessionId,
+  thesis_id: thesisId,
+  condition: 'C',
+  max_followups_per_topic: 3,
+  domain_context: domainContext(),
+});
+
+const startPayload = () => ({
+  session_id: sessionId,
+  turn_id: turn1Id,
+  turn_index: 1,
+  agent_role: 'RESEARCH_AGENT',
+  strategy: 'OPENING',
+  raw_ai_question: 'Mục tiêu nghiên cứu cốt lõi của đề tài là gì?',
+  evidence_chunks: [
+    { chunk_id: chunk1Id, page_number: 3, snippet: 'Giảm sai lệch dữ liệu tồn kho' },
+  ],
+  tech_log: {
+    call_id: callStartId,
+    model_name: 'gemini-3.5-flash-lite',
+    input_tokens: null,
+    output_tokens: null,
+    latency_ms: 1120,
+  },
+  tech_logs: [
+    {
+      call_id: callStartId,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: null,
+      output_tokens: null,
+      latency_ms: 1120,
+      phase: 'QUESTION_GENERATION',
+      attempt: 1,
+      status: 'SUCCESS',
+      error_code: null,
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'OPENING',
+    },
+  ],
+  state_snapshot: {
+    schema_version: 1,
+    current_turn_id: turn1Id,
+    state: {
+      session_id: sessionId,
+      thesis_id: thesisId,
+      condition: 'C',
+      turn_index: 1,
+      current_topic: 'research_problem',
+      current_agent: 'RESEARCH_AGENT',
+      followups_on_current_topic: 0,
+      max_followups_per_topic: 3,
+      covered_topics: [],
+      asked_topics: ['research_problem'],
+      resolved_topics: [],
+      unresolved_issues: [],
+      history: [
+        {
+          turn_id: turn1Id,
+          turn_index: 1,
+          agent_role: 'RESEARCH_AGENT',
+          strategy: 'OPENING',
+          raw_ai_question: 'Mục tiêu nghiên cứu cốt lõi của đề tài là gì?',
+          student_answer: null,
+          evidence_chunks: [
+            { chunk_id: chunk1Id, page_number: 3, snippet: 'Giảm sai lệch dữ liệu tồn kho' },
+          ],
+        },
+      ],
+      domain_context: domainContext(),
+      last_retrieved_chunks: [
+        {
+          chunk_id: chunk1Id,
+          page_number: 3,
+          content: 'Giảm sai lệch dữ liệu tồn kho bằng đối soát mã vạch.',
+          score: 0.85,
+        },
+      ],
+      last_retrieval_query: 'vấn đề nghiên cứu tồn kho',
+    },
+  },
+});
+
+const respondRequest = (snapshot = startPayload().state_snapshot) => ({
+  session_id: sessionId,
+  thesis_id: thesisId,
+  turn_id: turn1Id,
+  student_answer: 'Hệ thống giúp giảm sai lệch dữ liệu tồn kho.',
+  input_mode: 'CHAT',
+  state_snapshot: snapshot,
+});
+
+const respondPayload = () => ({
+  session_id: sessionId,
+  next_turn_id: turn2Id,
+  turn_index: 2,
+  should_end_session: false,
+  answer_assessment: 'M2_PARTIAL',
+  strategy: 'CLARIFY',
+  agent_role: 'RESEARCH_AGENT',
+  raw_ai_question: 'Em hãy làm rõ cơ chế đối soát mã vạch cụ thể như thế nào?',
+  evidence_chunks: [
+    { chunk_id: chunk2Id, page_number: 5, snippet: 'đối soát mã vạch định kỳ hằng tuần' },
+  ],
+  tech_log: {
+    call_id: callQ2Id,
+    model_name: 'gemini-3.5-flash-lite',
+    input_tokens: 980,
+    output_tokens: 72,
+    latency_ms: 1450,
+  },
+  tech_logs: [
+    {
+      call_id: callClsId,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: 710,
+      output_tokens: 54,
+      latency_ms: 820,
+      phase: 'ANSWER_CLASSIFICATION',
+      attempt: 1,
+      status: 'SUCCESS',
+      error_code: null,
+      agent_role: null,
+      strategy: null,
+    },
+    {
+      call_id: callRetryId,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: null,
+      output_tokens: null,
+      latency_ms: 150,
+      phase: 'QUESTION_GENERATION',
+      attempt: 1,
+      status: 'FAILED',
+      error_code: 'LLM_RATE_LIMIT',
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'CLARIFY',
+    },
+    {
+      call_id: callQ2Id,
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: 980,
+      output_tokens: 72,
+      latency_ms: 1450,
+      phase: 'QUESTION_GENERATION',
+      attempt: 2,
+      status: 'SUCCESS',
+      error_code: null,
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'CLARIFY',
+    },
+  ],
+  state_snapshot: {
+    schema_version: 1,
+    current_turn_id: turn2Id,
+    state: {
+      session_id: sessionId,
+      thesis_id: thesisId,
+      condition: 'C',
+      turn_index: 2,
+      current_topic: 'research_problem',
+      current_agent: 'RESEARCH_AGENT',
+      followups_on_current_topic: 1,
+      max_followups_per_topic: 3,
+      covered_topics: [],
+      asked_topics: ['research_problem'],
+      resolved_topics: [],
+      unresolved_issues: ['[research_problem] cơ chế đối soát mã vạch'],
+      history: [
+        {
+          turn_id: turn1Id,
+          turn_index: 1,
+          agent_role: 'RESEARCH_AGENT',
+          strategy: 'OPENING',
+          raw_ai_question: 'Mục tiêu nghiên cứu cốt lõi của đề tài là gì?',
+          student_answer: 'Hệ thống giúp giảm sai lệch dữ liệu tồn kho.',
+          evidence_chunks: [
+            { chunk_id: chunk1Id, page_number: 3, snippet: 'Giảm sai lệch dữ liệu tồn kho' },
+          ],
+        },
+        {
+          turn_id: turn2Id,
+          turn_index: 2,
+          agent_role: 'RESEARCH_AGENT',
+          strategy: 'CLARIFY',
+          raw_ai_question: 'Em hãy làm rõ cơ chế đối soát mã vạch cụ thể như thế nào?',
+          student_answer: null,
+          evidence_chunks: [
+            { chunk_id: chunk2Id, page_number: 5, snippet: 'đối soát mã vạch định kỳ hằng tuần' },
+          ],
+        },
+      ],
+      domain_context: domainContext(),
+      last_retrieved_chunks: [
+        {
+          chunk_id: chunk2Id,
+          page_number: 5,
+          content: 'Hệ thống triển khai đối soát mã vạch định kỳ hằng tuần.',
+          score: 0.91,
+        },
+      ],
+      last_retrieval_query: 'chi tiết cơ chế đối soát mã vạch',
+    },
+  },
+});
+
+const fails = code => err => err instanceof DefenseApiError && err.code === code;
+
+function clientWith(fetch, options = {}) {
+  return createDefenseApiClient({ baseUrl: 'http://example.invalid/', timeoutMs: 500, fetch, ...options });
+}
+
+function waitForAbort(signal) {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+test('startDefense sends single POST /defense/start and preserves full state_snapshot & nullable tokens', async () => {
+  const calls = [];
+  const expected = startPayload();
+  const client = clientWith(async (url, init) => {
+    calls.push({ url, init });
+    return Response.json(expected);
+  });
+
+  const res = await client.startDefense(startRequest());
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://example.invalid/defense/start');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.redirect, 'manual');
+  assert.deepEqual(res, expected);
+  assert.equal(res.tech_log.input_tokens, null);
+  assert.equal(res.state_snapshot.state.last_retrieval_query, 'vấn đề nghiên cứu tồn kho');
+  assert.equal(res.state_snapshot.state.last_retrieved_chunks.length, 1);
+});
+
+test('respondDefense sends single POST /defense/respond and validates multi-attempt tech_logs', async () => {
+  const calls = [];
+  const expected = respondPayload();
+  const client = clientWith(async (url, init) => {
+    calls.push({ url, init });
+    return Response.json(expected);
+  });
+
+  const res = await client.respondDefense(respondRequest());
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://example.invalid/defense/respond');
+  assert.equal(res.should_end_session, false);
+  assert.equal(res.answer_assessment, 'M2_PARTIAL');
+  assert.equal(res.tech_logs.length, 3);
+  assert.deepEqual(res, expected);
+});
+
+test('rejects invalid requests before fetch', async () => {
+  let calls = 0;
+  const client = clientWith(async () => { calls++; return Response.json(startPayload()); });
+
+  await assert.rejects(client.startDefense({ ...startRequest(), session_id: '00000000-0000-0000-0000-000000000000' }), fails('INVALID_REQUEST'));
+  await assert.rejects(client.startDefense({ ...startRequest(), condition: 'A' }), fails('INVALID_REQUEST'));
+  await assert.rejects(client.startDefense({ ...startRequest(), max_followups_per_topic: 4 }), fails('INVALID_REQUEST'));
+  await assert.rejects(client.respondDefense({ ...respondRequest(), student_answer: '   ' }), fails('INVALID_REQUEST'));
+  await assert.rejects(client.respondDefense({ ...respondRequest(), turn_id: otherId }), fails('INVALID_REQUEST'));
+  assert.equal(calls, 0);
+});
+
+test('rejects ID mismatches on start and respond', async () => {
+  const badStartSession = startPayload();
+  badStartSession.session_id = otherId;
+  await assert.rejects(
+    clientWith(async () => Response.json(badStartSession)).startDefense(startRequest()),
+    fails('ID_MISMATCH'),
+  );
+
+  const badStateThesis = startPayload();
+  badStateThesis.state_snapshot.state.thesis_id = otherId;
+  await assert.rejects(
+    clientWith(async () => Response.json(badStateThesis)).startDefense(startRequest()),
+    fails('ID_MISMATCH'),
+  );
+
+  const sameTurnResp = respondPayload();
+  sameTurnResp.next_turn_id = turn1Id;
+  await assert.rejects(
+    clientWith(async () => Response.json(sameTurnResp)).respondDefense(respondRequest()),
+    fails('ID_MISMATCH'),
+  );
+});
+
+test('rejects invalid state_snapshot, history errors, and should_end_session=true', async () => {
+  for (const mutate of [
+    p => { p.state_snapshot.schema_version = 2; },
+    p => { delete p.state_snapshot.state.last_retrieval_query; },
+    p => { p.state_snapshot.state.current_turn_id = otherId; p.state_snapshot.current_turn_id = otherId; },
+    p => { p.state_snapshot.state.history[0].student_answer = null; },
+    p => { p.state_snapshot.state.history[1].student_answer = 'unexpected answer'; },
+    p => { p.state_snapshot.state.history[1].turn_id = turn1Id; p.state_snapshot.current_turn_id = turn1Id; },
+    p => { p.state_snapshot.state.turn_index = 99; },
+  ]) {
+    const p = respondPayload();
+    mutate(p);
+    await assert.rejects(
+      clientWith(async () => Response.json(p)).respondDefense(respondRequest()),
+      fails('INVALID_STATE_SNAPSHOT'),
+    );
+  }
+
+  const ended = respondPayload();
+  ended.should_end_session = true;
+  await assert.rejects(
+    clientWith(async () => Response.json(ended)).respondDefense(respondRequest()),
+    fails('INVALID_RESPONSE'),
+  );
+});
+
+test('rejects invalid citations and mismatched chunk provenance', async () => {
+  for (const mutate of [
+    p => { p.evidence_chunks = []; },
+    p => { p.evidence_chunks = [{ chunk_id: otherId, page_number: 3, snippet: 'x' }]; },
+    p => { p.evidence_chunks = [{ chunk_id: chunk1Id, page_number: 99, snippet: 'Giảm sai lệch' }]; },
+    p => { p.evidence_chunks = [{ chunk_id: chunk1Id, page_number: 3, snippet: '   ' }]; },
+  ]) {
+    const p = startPayload();
+    mutate(p);
+    await assert.rejects(
+      clientWith(async () => Response.json(p)).startDefense(startRequest()),
+      fails('INVALID_CITATION'),
+    );
+  }
+});
+
+test('rejects duplicate call_id and inconsistent tech_log/tech_logs', async () => {
+  const dup = respondPayload();
+  dup.tech_logs.push({ ...dup.tech_logs[0] });
+  await assert.rejects(
+    clientWith(async () => Response.json(dup)).respondDefense(respondRequest()),
+    fails('INVALID_TECH_LOG'),
+  );
+
+  const missingCls = respondPayload();
+  missingCls.tech_logs = [missingCls.tech_logs[2]];
+  await assert.rejects(
+    clientWith(async () => Response.json(missingCls)).respondDefense(respondRequest()),
+    fails('INVALID_TECH_LOG'),
+  );
+
+  const orphanTechLog = startPayload();
+  orphanTechLog.tech_log.call_id = otherId;
+  await assert.rejects(
+    clientWith(async () => Response.json(orphanTechLog)).startDefense(startRequest()),
+    fails('INVALID_TECH_LOG'),
+  );
+});
+
+test('classifies timeout, network, redirect and invalid JSON without retry', async () => {
+  for (const [fn, code] of [
+    [(_, { signal }) => waitForAbort(signal), 'TIMEOUT'],
+    [(_, { signal }) => ({ ok: true, json: () => waitForAbort(signal) }), 'TIMEOUT'],
+    [() => { throw new Error('offline'); }, 'NETWORK_ERROR'],
+    [() => new Response(null, { status: 307, headers: { Location: '/other' } }), 'HTTP_ERROR'],
+    [() => new Response('{broken'), 'INVALID_JSON'],
+  ]) {
+    let calls = 0;
+    const client = clientWith(async (...args) => { calls++; return fn(...args); }, { timeoutMs: 25 });
+    await assert.rejects(client.startDefense(startRequest()), fails(code));
+    assert.equal(calls, 1);
+  }
+});
+
+test('HTTP errors preserve httpStatus, allowlisted error.code and deduplicated tech_logs without leaking secrets', async () => {
+  const secret = 'AIza_SECRET_PROMPT_LEAK_CHECK';
+  const errBody = {
+    error: { code: 'LLM_TIMEOUT', message: secret },
+    tech_logs: [
+      {
+        call_id: callClsId,
+        model_name: 'gemini-3.5-flash-lite',
+        input_tokens: 700,
+        output_tokens: 50,
+        latency_ms: 800,
+        phase: 'ANSWER_CLASSIFICATION',
+        attempt: 1,
+        status: 'SUCCESS',
+        error_code: null,
+        agent_role: null,
+        strategy: null,
+      },
+      // Trùng call_id phải được lọc bỏ khi đọc error tech_logs
+      {
+        call_id: callClsId,
+        model_name: 'gemini-3.5-flash-lite',
+        input_tokens: 700,
+        output_tokens: 50,
+        latency_ms: 800,
+        phase: 'ANSWER_CLASSIFICATION',
+        attempt: 1,
+        status: 'SUCCESS',
+        error_code: null,
+        agent_role: null,
+        strategy: null,
+      },
+      {
+        call_id: callQ2Id,
+        model_name: 'gemini-3.5-flash-lite',
+        input_tokens: null,
+        output_tokens: null,
+        latency_ms: 20000,
+        phase: 'QUESTION_GENERATION',
+        attempt: 1,
+        status: 'FAILED',
+        error_code: 'LLM_TIMEOUT',
+        agent_role: 'RESEARCH_AGENT',
+        strategy: 'CLARIFY',
+      },
+    ],
+  };
+
+  let calls = 0;
+  const client = clientWith(async () => {
+    calls++;
+    return new Response(JSON.stringify(errBody), { status: 504 });
+  });
+
+  await assert.rejects(client.respondDefense(respondRequest()), err => {
+    assert.ok(err instanceof DefenseApiError);
+    assert.equal(err.code, 'HTTP_5XX');
+    assert.equal(err.httpStatus, 504);
+    assert.equal(err.errorCode, 'LLM_TIMEOUT');
+    assert.equal(err.techLogs.length, 2);
+    assert.equal(err.techLogs[0].phase, 'ANSWER_CLASSIFICATION');
+    assert.equal(err.techLogs[1].status, 'FAILED');
+    assert.equal(err.message.includes(secret), false);
+    return true;
+  });
+  assert.equal(calls, 1);
+
+  // Non-contract error code and malformed error JSON fall back cleanly
+  for (const [status, raw, expectedCode] of [
+    [409, JSON.stringify({ error: { code: 'TURN_CONFLICT', message: secret }, tech_logs: [] }), 'TURN_CONFLICT'],
+    [502, JSON.stringify({ error: { code: 'UNLISTED_CODE', message: secret }, tech_logs: 'bad' }), undefined],
+    [503, '{bad-json', undefined],
+  ]) {
+    let n = 0;
+    const c = clientWith(async () => { n++; return new Response(raw, { status }); });
+    await assert.rejects(c.startDefense(startRequest()), err =>
+      err instanceof DefenseApiError &&
+      err.code === (status < 500 ? 'HTTP_4XX' : 'HTTP_5XX') &&
+      err.httpStatus === status &&
+      err.errorCode === expectedCode &&
+      !err.message.includes(secret));
+    assert.equal(n, 1);
+  }
+});

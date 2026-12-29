@@ -1,23 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
+import type {
+  AnswerAssessment,
+  DefenseTechLog,
+  DefenseTechLogRecord,
+} from '../clients/defenseApiClient.js';
+import type { DomainContextDto } from '../dto/documentDto.js';
 import { prisma } from '../lib/prisma.js';
 import type { AuthUser } from '../middleware/authMiddleware.js';
 import { mapCreateSession, mapEndSession, mapGetSession, mapSubmitTurn } from '../mappers/sessionMapper.js';
-import { createMockProvider, resolveQuestionProvider } from '../providers/providerResolver.js';
+import { createOpeningProvider, resolveQuestionProvider } from '../providers/providerResolver.js';
 import { requestQuestion, type Question } from '../providers/questionProvider.js';
-import type { SessionEnvelope } from '../types/session.js';
+import type { ProviderProvenance, SessionEnvelope } from '../types/session.js';
 import { SessionError, SessionMetadataError } from '../types/sessionError.js';
+import { readDomainContext } from '../utils/domainContextValidation.js';
 import { validateSessionState } from '../utils/sessionStateValidation.js';
 import { validateCreateSession, validateEndSession, validateGetSession, validateSubmitTurn } from '../utils/sessionValidation.js';
 import { isValidUuid } from '../utils/validation.js';
 
 type Tx = Prisma.TransactionClient;
+
+export interface TurnTelemetryEvent {
+  sessionId: string;
+  turnId: string;
+  turnIndex: number;
+  phase: 'opening' | 'next';
+  answer_assessment?: AnswerAssessment;
+  tech_log?: DefenseTechLog;
+  tech_logs?: DefenseTechLogRecord[];
+}
+
 type Dependencies = {
   db?: Pick<typeof prisma, '$transaction'>;
-  openingProvider?: typeof createMockProvider;
-  resolve?: typeof resolveQuestionProvider;
+  openingProvider?: () => ReturnType<typeof createOpeningProvider>;
+  resolve?: (rawEnvelope: unknown) => ReturnType<typeof resolveQuestionProvider>;
   reportUnknown?: (sessionId: string) => void;
+  onTurnTelemetry?: (event: TurnTelemetryEvent) => void;
 };
 
 function identity(user?: AuthUser) {
@@ -37,16 +56,37 @@ async function student(tx: Tx, actor: Actor, lock: boolean) {
   if (!user || user.email !== actor.email || user.role !== 'STUDENT') throw new SessionError('INVALID_USER');
 }
 
-async function documentForCreate(tx: Tx, actor: Actor, id: string, lock: boolean) {
+async function documentForCreate(
+  tx: Tx,
+  actor: Actor,
+  id: string,
+  lock: boolean,
+  mode: ProviderProvenance['mode'],
+): Promise<DomainContextDto | undefined> {
   await student(tx, actor, lock);
   if (lock) {
     const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM documents
       WHERE id = ${id}::uuid AND user_id = ${actor.id}::uuid FOR SHARE`;
     if (!rows.length) throw new SessionError('DOCUMENT_NOT_FOUND');
   }
-  const doc = await tx.document.findFirst({ where: { id, userId: actor.id }, select: { status: true } });
+  const doc = await tx.document.findFirst({
+    where: { id, userId: actor.id },
+    select: { status: true, domainContext: true },
+  });
   if (!doc) throw new SessionError('DOCUMENT_NOT_FOUND');
+  if (mode === 'AI') {
+    if (doc.status !== 'READY') throw new SessionError('DOCUMENT_NOT_READY');
+    let context: DomainContextDto | null;
+    try {
+      context = readDomainContext(doc.domainContext, id);
+    } catch {
+      throw new SessionMetadataError();
+    }
+    if (!context) throw new SessionError('DOCUMENT_NOT_READY');
+    return context;
+  }
   if (doc.status !== 'READY' && doc.status !== 'UPLOADED') throw new SessionError('DOCUMENT_NOT_READY');
+  return undefined;
 }
 
 // All session writers take locks in the same order: session, user, document.
@@ -96,9 +136,16 @@ function failure(error: unknown): SessionError {
 }
 
 export function createSessionService({
-  db = prisma, openingProvider = createMockProvider, resolve = resolveQuestionProvider,
+  db = prisma,
+  openingProvider = () => createOpeningProvider(),
+  resolve = rawEnvelope => resolveQuestionProvider(rawEnvelope),
   reportUnknown = id => console.error('Session commit requires reconciliation', id),
+  onTurnTelemetry,
 }: Dependencies = {}) {
+  function emitTelemetry(event: TurnTelemetryEvent) {
+    if (!onTurnTelemetry) return;
+    try { onTurnTelemetry(event); } catch { /* Telemetry must not alter session outcome. */ }
+  }
   async function read<T>(fn: (tx: Tx) => Promise<T>) {
     try {
       return await db.$transaction(fn, { isolationLevel: 'RepeatableRead' });
@@ -128,20 +175,49 @@ export function createSessionService({
   async function create(body: unknown, user?: AuthUser) {
     const actor = identity(user);
     const thesisId = validateCreateSession(body).thesis_id.toLowerCase();
-    await read(tx => documentForCreate(tx, actor, thesisId, false));
-    const id = randomUUID();
-    const turnId = randomUUID();
     const provider = openingProvider();
-    const context = { session_id: id, thesis_id: thesisId, condition: 'C' } as const;
+    const mode = provider.provenance.mode;
+    const domainContext = await read(tx => documentForCreate(tx, actor, thesisId, false, mode));
+    const id = randomUUID();
+    const context = {
+      session_id: id,
+      thesis_id: thesisId,
+      condition: 'C' as const,
+      ...(mode === 'AI' ? { max_followups_per_topic: 3, domain_context: domainContext } : {}),
+    };
     const question = await requestQuestion(provider, { phase: 'opening', context });
-    const state: SessionEnvelope = { schema_version: 1, provider: provider.provenance, revision: 1,
-      state: { ...context, turn_index: 1, current_turn_id: turnId } };
+    const turnId = mode === 'AI' ? question.turn_id! : randomUUID();
+    if (mode === 'AI' && !question.state_snapshot) throw new SessionError('QUESTION_PROVIDER_ERROR');
+    const sharedState: SessionEnvelope = provider.provenance.mode === 'AI'
+      ? {
+          schema_version: 1,
+          provider: { ...provider.provenance },
+          revision: 1,
+          state: { session_id: id, thesis_id: thesisId, condition: 'C', turn_index: 1, current_turn_id: turnId },
+          state_snapshot: question.state_snapshot!,
+        }
+      : {
+          schema_version: 1,
+          provider: { ...provider.provenance },
+          revision: 1,
+          state: { session_id: id, thesis_id: thesisId, condition: 'C', turn_index: 1, current_turn_id: turnId },
+        };
     return write(id, async tx => {
-      await documentForCreate(tx, actor, thesisId, true);
+      await documentForCreate(tx, actor, thesisId, true, mode);
       const row = await tx.defenseSession.create({ data: { id, thesisId, userId: actor.id,
-        status: 'ACTIVE', condition: 'C', sharedState: { ...state, provider: { ...state.provider } } } });
+        status: 'ACTIVE', condition: 'C', sharedState: sharedState as unknown as Prisma.InputJsonValue } });
       const turn = await tx.defenseTurn.create({ data: questionRow(id, turnId, 1, question) });
       validateSessionState(row.sharedState, { ...row, turns: [turn] }, 'CREATE');
+      if (mode === 'AI') {
+        emitTelemetry({
+          sessionId: id,
+          turnId,
+          turnIndex: 1,
+          phase: 'opening',
+          tech_log: question.tech_log,
+          tech_logs: question.tech_logs,
+        });
+      }
       return { result: mapCreateSession(row, turn), changed: true };
     });
   }
@@ -152,10 +228,25 @@ export function createSessionService({
     const turnId = body.turn_id.toLowerCase();
     const before = await read(tx => load(tx, actor, id, false));
     const envelope = pending(before, turnId);
-    const question = await requestQuestion(resolve(envelope), {
-      phase: 'next', context: { ...envelope.state, current_turn_id: turnId },
+    const provider = resolve(envelope);
+    const question = await requestQuestion(provider, {
+      phase: 'next',
+      context: {
+        ...envelope.state,
+        current_turn_id: turnId,
+        ...(envelope.provider.mode === 'AI' && 'state_snapshot' in envelope
+          ? {
+              student_answer: body.student_answer,
+              input_mode: body.input_mode,
+              state_snapshot: envelope.state_snapshot,
+            }
+          : {}),
+      },
     });
-    const nextId = randomUUID();
+    const nextId = envelope.provider.mode === 'AI' ? question.turn_id! : randomUUID();
+    if (envelope.provider.mode === 'AI' && !question.state_snapshot) {
+      throw new SessionError('QUESTION_PROVIDER_ERROR');
+    }
     return write(id, async tx => {
       const row = await load(tx, actor, id, true);
       const state = pending(row, turnId);
@@ -167,11 +258,37 @@ export function createSessionService({
       });
       if (updated.count !== 1) throw new SessionError('TURN_CONFLICT');
       await tx.defenseTurn.create({ data: questionRow(row.id, nextId, index + 1, question) });
-      const saved = await tx.defenseSession.update({ where: { id }, data: { sharedState: {
-        ...state, provider: { ...state.provider }, revision: state.revision + 1,
-        state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
-      } }, include: { turns: { orderBy: { turnIndex: 'asc' } } } });
+      const nextSharedState: SessionEnvelope = state.provider.mode === 'AI'
+        ? {
+            schema_version: 1,
+            provider: { ...state.provider },
+            revision: state.revision + 1,
+            state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
+            state_snapshot: question.state_snapshot!,
+          }
+        : {
+            schema_version: 1,
+            provider: { ...state.provider },
+            revision: state.revision + 1,
+            state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
+          };
+      const saved = await tx.defenseSession.update({
+        where: { id },
+        data: { sharedState: nextSharedState as unknown as Prisma.InputJsonValue },
+        include: { turns: { orderBy: { turnIndex: 'asc' } } },
+      });
       validateSessionState(saved.sharedState, saved, 'SUBMIT');
+      if (state.provider.mode === 'AI') {
+        emitTelemetry({
+          sessionId: id,
+          turnId: nextId,
+          turnIndex: index + 1,
+          phase: 'next',
+          answer_assessment: question.answer_assessment,
+          tech_log: question.tech_log,
+          tech_logs: question.tech_logs,
+        });
+      }
       return { result: mapSubmitTurn(saved, saved.turns[index - 1], saved.turns[index]), changed: true };
     });
   }
@@ -194,10 +311,25 @@ export function createSessionService({
       if (row.status === 'FAILED_SYSTEM') throw new SessionError('SESSION_FAILED_SYSTEM');
       const envelope = validateSessionState(row.sharedState, row, 'END');
       if (row.status === 'COMPLETED') return { result: mapEndSession(row), changed: false };
+      const endedSharedState: SessionEnvelope | undefined = envelope
+        ? (envelope.provider.mode === 'AI' && 'state_snapshot' in envelope
+            ? {
+                schema_version: 1,
+                provider: { ...envelope.provider },
+                revision: envelope.revision + 1,
+                state: { ...envelope.state, current_turn_id: null },
+                state_snapshot: envelope.state_snapshot,
+              }
+            : {
+                schema_version: 1,
+                provider: { mode: 'MOCK', version: 'mock-v1' },
+                revision: envelope.revision + 1,
+                state: { ...envelope.state, current_turn_id: null },
+              })
+        : undefined;
       const saved = await tx.defenseSession.update({ where: { id }, data: {
         status: 'COMPLETED', endedAt: new Date(),
-        ...(envelope && { sharedState: { ...envelope, provider: { ...envelope.provider },
-          revision: envelope.revision + 1, state: { ...envelope.state, current_turn_id: null } } }),
+        ...(endedSharedState && { sharedState: endedSharedState as unknown as Prisma.InputJsonValue }),
       } });
       validateSessionState(saved.sharedState, { ...saved, turns: row.turns }, 'END');
       return { result: mapEndSession(saved), changed: true };
