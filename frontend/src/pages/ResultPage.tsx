@@ -12,8 +12,23 @@ import styles from '@/features/review/review.module.css'
 import { StudentResultPage } from './StudentResultPage'
 
 const fixtures = reviewCatalogue().sort((a, b) => b.ended_at.localeCompare(a.ended_at))
+const fixtureIds = new Set(fixtures.map(session => session.session_id.toLowerCase()))
 const catalogue = reviewStorage(undefined, fixtures)
 const labels = { PENDING: 'CHỜ GIẢNG VIÊN DUYỆT', NEEDS_REVIEW: 'CẦN XEM LẠI', APPROVED: 'ĐÃ DUYỆT' }
+const SAFE_SESSION_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/i
+
+function parseSourceSessionId(params: URLSearchParams): string | null {
+  const values = params.getAll('from')
+  if (values.length !== 1) return null
+  const candidate = values[0].trim()
+  if (!SAFE_SESSION_ID_RE.test(candidate)) return null
+  if (fixtureIds.has(candidate.toLowerCase())) return null
+  return candidate
+}
+
+function practiceResultPath(sourceSessionId: string | null): string {
+  return sourceSessionId ? '/result?sessionId=' + encodeURIComponent(sourceSessionId) : '/result'
+}
 
 function ResultSheet({ result, lecturer }: { result: StudentReviewResult; lecturer: boolean }) {
   const { published, review_status: status } = result
@@ -53,6 +68,7 @@ function ResultSheet({ result, lecturer }: { result: StudentReviewResult; lectur
 export function ReviewResultPage({ store = catalogue }: { store?: ReturnType<typeof reviewStorage> }) {
   const { role } = useRole()
   const [params] = useSearchParams()
+  const sourceSessionId = role === 'STUDENT' ? parseSourceSessionId(params) : null
   const [, refresh] = useReducer(n => n + 1, 0)
   useEffect(() => store.subscribe(refresh), [store])
   const sessions = store.list().sort((a, b) => b.ended_at.localeCompare(a.ended_at))
@@ -72,10 +88,10 @@ export function ReviewResultPage({ store = catalogue }: { store?: ReturnType<typ
         <h1 className="mt-2 text-[28px] leading-snug font-bold tracking-tight sm:text-[32px]">Kết quả phản biện</h1>
         <p className="mt-2 text-[15px] leading-6 text-muted-foreground">Theo dõi đánh giá và kết quả phiên phản biện của bạn.</p>
       </div>
-      {sessions.length > 0 && <ReviewPicker sessions={sessions} value={result?.session_id ?? ''} />}
+      {sessions.length > 0 && <ReviewPicker sessions={sessions} value={result?.session_id ?? ''} sourceSessionId={sourceSessionId} />}
     </header>
     {role === 'STUDENT' && store === catalogue && (
-      <Link to="/result" className="editorial-link mb-5 text-sm font-semibold text-primary">Về phiên luyện tập</Link>
+      <Link to={practiceResultPath(sourceSessionId)} className="editorial-link mb-5 text-sm font-semibold text-primary">Về phiên luyện tập</Link>
     )}
     <Card className="border-t-2 border-t-primary p-5 sm:p-10">
       {result ? <ResultSheet result={result} lecturer={role === 'LECTURER'} /> : <p role="alert">{message}</p>}
@@ -83,15 +99,20 @@ export function ReviewResultPage({ store = catalogue }: { store?: ReturnType<typ
   </div>
 }
 
-function ReviewPicker({ sessions, value }: {
+function ReviewPicker({ sessions, value, sourceSessionId }: {
   sessions: Pick<ReviewSession, 'session_id' | 'student' | 'ended_at'>[]
   value: string
+  sourceSessionId?: string | null
 }) {
   const [, setParams] = useSearchParams()
   return <label className="grid w-full min-w-0 gap-2 text-sm font-medium sm:w-72">
     Hồ sơ mẫu của hội đồng
     <select className="min-h-11 w-full min-w-0 rounded-sm border bg-card px-3 focus-visible:outline-2 focus-visible:outline-primary"
-      value={value} onChange={e => setParams({ sessionId: e.target.value })}>
+      value={value} onChange={e => {
+        const next: Record<string, string> = { sessionId: e.target.value }
+        if (sourceSessionId) next.from = sourceSessionId
+        setParams(next)
+      }}>
       {!value && <option value="" disabled>Chọn hồ sơ mẫu</option>}
       {sessions.map(s => <option key={s.session_id} value={s.session_id}>
         {displayText(s.student.name)}{isInteractiveDemo(s.session_id) ? ' · DEMO HITL' : ''} · {new Date(s.ended_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
@@ -115,10 +136,13 @@ export function ResultPage() {
   if (role === 'LECTURER' || fixtures.some(session => session.session_id === id)) {
     return <ReviewResultPage />
   }
+  const sourceSessionId = rubricExample
+    ? parseSourceSessionId(params)
+    : (id && SAFE_SESSION_ID_RE.test(id) && !fixtureIds.has(id) ? id : null)
   return <>
     <div className="mx-auto mb-6 flex max-w-6xl flex-wrap items-end justify-end gap-4">
-      {rubricExample && <Link to="/result" className="editorial-link mr-auto text-sm text-primary">Về phiên luyện tập</Link>}
-      <ReviewPicker sessions={fixtures} value="" />
+      {rubricExample && <Link to={practiceResultPath(sourceSessionId)} className="editorial-link mr-auto text-sm text-primary">Về phiên luyện tập</Link>}
+      <ReviewPicker sessions={fixtures} value="" sourceSessionId={sourceSessionId} />
     </div>
     <StudentResultPage id={id} example={rubricExample} />
   </>

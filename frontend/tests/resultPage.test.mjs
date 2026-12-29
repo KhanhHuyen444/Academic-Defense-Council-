@@ -149,4 +149,77 @@ test('Student result · Chrome', async t => {
       await fit(state)
     }
   })
+  await t.test('Preserves source student sessionId across rubric example, review fixtures, fixture switching, and reload without arbitrary redirect', async () => {
+    const cleanContext = await browser.newContext({ reducedMotion: 'reduce' })
+    cleanContext.setDefaultTimeout(15000)
+    t.after(() => cleanContext.close())
+    const p = await cleanContext.newPage()
+    const m = p.locator('main')
+    const picker = m.getByRole('combobox')
+
+    await p.goto(url)
+    const { sessionA, sessionB } = await p.evaluate(async () => {
+      const { createApi } = await import('/src/services/api.ts')
+      const api = createApi('STUDENT', { mode: 'mock' })
+      const docA = await api.uploadDocument({ file: new globalThis.File(['%PDF-1.4\nA'], 'a.pdf', { type: 'application/pdf' }), title: 'Đề tài A' })
+      const a = await api.createSession({ thesis_id: docA.thesis_id })
+      await api.submitTurn(a.session_id, {
+        turn_id: a.current_turn.turn_id,
+        student_answer: 'Câu trả lời riêng của phiên A',
+        input_mode: 'CHAT',
+      })
+      await api.endSession(a.session_id, {})
+      await new Promise(r => globalThis.setTimeout(r, 25))
+      const docB = await api.uploadDocument({ file: new globalThis.File(['%PDF-1.4\nB'], 'b.pdf', { type: 'application/pdf' }), title: 'Đề tài B' })
+      const b = await api.createSession({ thesis_id: docB.thesis_id })
+      await api.submitTurn(b.session_id, {
+        turn_id: b.current_turn.turn_id,
+        student_answer: 'Câu trả lời riêng của phiên B',
+        input_mode: 'CHAT',
+      })
+      await api.endSession(b.session_id, {})
+      return { sessionA: a.session_id, sessionB: b.session_id }
+    })
+
+    const urlA = url + '?sessionId=' + sessionA
+
+    // 1) Open older session A -> go to rubric example -> reload -> back returns to A (not newer B)
+    await p.goto(urlA)
+    await m.getByText('Câu trả lời riêng của phiên A').waitFor()
+    await m.getByRole('link', { name: /Xem ví dụ chấm điểm một phiên khác/ }).click()
+    await p.waitForURL(u => u.searchParams.get('example') === 'rubric' && u.searchParams.get('from') === sessionA)
+    await p.reload()
+    await m.getByRole('heading', { name: 'Đánh giá theo tiêu chí' }).waitFor()
+    await m.getByRole('link', { name: 'Về phiên luyện tập' }).click()
+    await p.waitForURL(urlA)
+    await m.getByText('Câu trả lời riêng của phiên A').waitFor()
+    assert.equal(await m.getByText('Câu trả lời riêng của phiên B').count(), 0)
+    assert.notEqual(sessionA, sessionB)
+
+    // 2) From session A -> select fixture 1 -> switch to fixture 2 -> reload -> back returns to A
+    await picker.selectOption({ index: 1 })
+    await p.waitForURL(u => u.searchParams.get('from') === sessionA && u.searchParams.get('sessionId') !== sessionA)
+    await picker.selectOption(id)
+    await p.waitForURL(u => u.searchParams.get('sessionId') === id && u.searchParams.get('from') === sessionA)
+    await p.reload()
+    await m.getByText('CHỜ GIẢNG VIÊN DUYỆT').waitFor()
+    await m.getByRole('link', { name: 'Về phiên luyện tập' }).click()
+    await p.waitForURL(urlA)
+    await m.getByText('Câu trả lời riêng của phiên A').waitFor()
+    assert.equal(await m.getByText('Câu trả lời riêng của phiên B').count(), 0)
+
+    // 3) Invalid/arbitrary redirect values or missing `from` always fall back safely to /result
+    for (const suffix of [
+      '?example=rubric',
+      '?example=rubric&from=https://evil.example',
+      '?example=rubric&from=/lecturer',
+      '?sessionId=' + id + '&from=//evil.example',
+      '?sessionId=' + id + '&from=' + id,
+    ]) {
+      await p.goto(url + suffix)
+      const backLink = m.getByRole('link', { name: 'Về phiên luyện tập' })
+      await backLink.waitFor()
+      assert.equal(await backLink.getAttribute('href'), '/result')
+    }
+  })
 })

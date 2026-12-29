@@ -447,7 +447,10 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
             ? 'Lịch sử hỏi đáp bên dưới thuộc phiên mẫu đã chọn. Phiên mẫu này chưa có đánh giá.'
             : 'Chưa có đánh giá cho phiên này. Bạn có thể xem lại từng câu hỏi và câu trả lời bên dưới.'}
         </p>
-        <Link className="editorial-link mt-4 text-sm font-semibold text-primary" to="/result?example=rubric">
+        <Link
+          className="editorial-link mt-4 text-sm font-semibold text-primary"
+          to={'/result?example=rubric&from=' + encodeURIComponent(session.session_id)}
+        >
           Xem ví dụ chấm điểm một phiên khác <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </> : <RubricExample />}
