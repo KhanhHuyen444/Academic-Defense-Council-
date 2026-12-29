@@ -18,6 +18,38 @@ const empty: IndependentDraft = {
   overall_feedback: '',
 }
 
+const DIMENSION_META: Record<DimensionCode, { name: string; desc: string }> = {
+  D1: {
+    name: 'Hiểu biết về nghiên cứu',
+    desc: 'Nắm rõ mục tiêu, phạm vi dữ liệu và đóng góp cốt lõi của đề tài.',
+  },
+  D2: {
+    name: 'Lập luận học thuật',
+    desc: 'Trình bày mạch lạc, logic chặt chẽ giữa cơ sở lý thuyết, phương pháp và kết quả.',
+  },
+  D3: {
+    name: 'Lý giải dựa trên bằng chứng',
+    desc: 'Bảo vệ luận điểm bằng số liệu, kết quả thực nghiệm hoặc trích dẫn cụ thể.',
+  },
+  D4: {
+    name: 'Phản hồi câu hỏi',
+    desc: 'Trả lời đúng trọng tâm câu hỏi của hội đồng, xử lý tình huống rõ ràng.',
+  },
+  D5: {
+    name: 'Tư duy phản biện',
+    desc: 'Nhận diện được giả định, giới hạn nghiên cứu và hướng khắc phục/phát triển.',
+  },
+}
+
+const RUBRIC_SCALE = [
+  { code: '1', title: 'Chưa đạt', desc: 'Trả lời sai trọng tâm hoặc thiếu căn cứ cơ bản.' },
+  { code: '2', title: 'Đạt mức cơ bản', desc: 'Trả lời được ý chính nhưng còn sơ lược, ít dẫn chứng.' },
+  { code: '3', title: 'Tốt', desc: 'Lập luận rõ ràng, có dẫn chứng cụ thể và xử lý câu hỏi hợp lý.' },
+  { code: '4', title: 'Xuất sắc', desc: 'Phân tích sâu sắc, phản biện sắc bén và dẫn chứng thuyết phục.' },
+  { code: 'NE-O', title: 'Không có cơ hội đánh giá', desc: 'Câu hỏi trong phiên chưa chạm tới tiêu chí này.' },
+  { code: 'NE-V', title: 'Không đủ bằng chứng hợp lệ', desc: 'Có hỏi nhưng chưa đủ dữ kiện để kết luận mức điểm.' },
+] as const
+
 function DimensionRow({ code, row, indices, invalid, change }: {
   code: DimensionCode
   row: Row
@@ -25,14 +57,21 @@ function DimensionRow({ code, row, indices, invalid, change }: {
   invalid: boolean
   change: (row: Row) => void
 }) {
+  const meta = DIMENSION_META[code]
   return (
     <div className={styles.dimension}>
-      <h3>{code}</h3>
+      <div className={styles.dimensionHeader}>
+        <h3 className="editorial-numeric">{code}</h3>
+        <div>
+          <p className={styles.dimensionName}>{meta.name}</p>
+          <p className={styles.dimensionDesc}>{meta.desc}</p>
+        </div>
+      </div>
       <div>
         <fieldset aria-describedby={invalid ? code + '-error' : undefined}>
           <legend>Mức đánh giá <span className="sr-only">{code}</span></legend>
           <div className={styles.scores}>
-            {scoreOptions.map(score => <label key={score}>
+            {scoreOptions.map(score => <label key={score} className="editorial-numeric">
               <input className="sr-only" type="radio" name={code} value={score} checked={row.score === score}
                 aria-invalid={invalid} onChange={() => change({ ...row, score })} />
               {score}
@@ -42,7 +81,7 @@ function DimensionRow({ code, row, indices, invalid, change }: {
         </fieldset>
         {indices.length > 0 && <fieldset className={styles.evidence}>
           <legend>Lượt dẫn chứng <span className="sr-only">{code}</span></legend>
-          {indices.map(index => <label key={index}>
+          {indices.map(index => <label key={index} className="editorial-numeric">
             <input type="checkbox" checked={row.evidence_turns.includes(index)}
               onChange={event => change({ ...row, evidence_turns: event.target.checked
                 ? [...row.evidence_turns, index].sort((a, b) => a - b)
@@ -52,7 +91,7 @@ function DimensionRow({ code, row, indices, invalid, change }: {
         </fieldset>}
       </div>
       <label>Nhận xét <span className="sr-only">{code}</span>
-        <textarea rows={3} value={row.rationale} onChange={event => change({ ...row, rationale: event.target.value })} />
+        <textarea rows={2} value={row.rationale} onChange={event => change({ ...row, rationale: event.target.value })} />
       </label>
     </div>
   )
@@ -124,7 +163,10 @@ export function IndependentAssessment({ session, store, isDemo = false }: {
   return <>
     <section className={styles.independent} aria-labelledby="independent-title">
       <div className={styles.assessmentHeading}>
-        <h2 id="independent-title">Đánh giá độc lập của giảng viên</h2>
+        <div>
+          <p className={styles.stepLabel}>Bước 2 · Đánh giá độc lập</p>
+          <h2 id="independent-title">Đánh giá độc lập của giảng viên</h2>
+        </div>
         <p ref={status} role="status" tabIndex={-1}>
           {stateText}
         </p>
@@ -136,15 +178,32 @@ export function IndependentAssessment({ session, store, isDemo = false }: {
       </> : canEdit(review) && <>
         <p>Vui lòng hoàn thành đánh giá độc lập trước khi đối chiếu với nhận xét của AI.</p>
         <p className={styles.hint}>Chọn mức đánh giá cho từng tiêu chí D1–D5 (1–4, NE-O hoặc NE-V). Lượt dẫn chứng và nhận xét chi tiết là tùy chọn.</p>
+        <details className={styles.rubricGuide}>
+          <summary>Xem hướng dẫn thang điểm Rubric 3 (1–4, NE-O, NE-V)</summary>
+          <ul className={styles.rubricScale}>
+            {RUBRIC_SCALE.map(item => (
+              <li key={item.code}>
+                <span className={`editorial-numeric ${styles.rubricCode}`}>{item.code}</span>
+                <span><strong>{item.title}</strong> - {item.desc}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
         <form ref={formRef} onSubmit={event => { event.preventDefault(); save(false) }}>
           {dimensions.map(code => <DimensionRow key={code} code={code} indices={indices} row={form.dimensions[code]}
             invalid={validate && missing.includes(code)}
             change={row => update({ ...form, dimensions: { ...form.dimensions, [code]: row } })} />)}
-          <label className={styles.overall}>Nhận xét tổng quan độc lập
-            <textarea rows={3} placeholder="Ghi nhận điểm mạnh, hạn chế hoặc câu hỏi cần lưu ý (tùy chọn)..."
-              value={form.overall_feedback}
-              onChange={event => update({ ...form, overall_feedback: event.target.value })} />
-          </label>
+          <div className={styles.overallBlock}>
+            <label className={styles.overall}>Nhận xét tổng quan độc lập
+              <textarea rows={3} aria-describedby="independent-overall-hint"
+                placeholder="Ghi nhận điểm mạnh, hạn chế hoặc câu hỏi cần lưu ý (tùy chọn)..."
+                value={form.overall_feedback}
+                onChange={event => update({ ...form, overall_feedback: event.target.value })} />
+            </label>
+            <p id="independent-overall-hint" className={styles.fieldHint}>
+              Lưu riêng trước khi xem đánh giá của AI để đảm bảo tính khách quan (nội bộ giảng viên, chưa công bố tới sinh viên).
+            </p>
+          </div>
           {validate && missing.length > 0 && <p role="alert" className={styles.issue}>
             Cần chọn đủ mức D1–D5 trước khi khóa. Còn thiếu {missing.join(', ')}.
           </p>}

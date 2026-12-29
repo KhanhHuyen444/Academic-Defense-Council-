@@ -5,7 +5,7 @@ import type { AIAssessment, ReviewSession } from './review.types'
 // Dedicated, stable identifiers for the development-only interactive HITL practice session.
 export const interactiveDemoSessionId = 'd0000004-0000-4000-8000-000000000001'
 export const interactiveDemoNotice =
-  'Phiên thực hành — Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.'
+  'Phiên thực hành - Dữ liệu mẫu phục vụ trình diễn quy trình đánh giá.'
 
 // Copied verbatim from docs/API_CONTRACT.md §4.5 (AI_PRE_HITL response example).
 // Do not invent scores, rationales, citations or qualitative topic mappings.

@@ -82,7 +82,7 @@ test('Lecturer feedback and approval · Chrome', async t => {
     await page.getByText('Kiểm tra nội bộ').waitFor()
     assert.ok(await submit.isDisabled())
     await page.getByText('Quay lại danh sách').click()
-    await page.getByText('Cần xem lại (2)', { exact: true }).waitFor()
+    await page.getByText('Cần xem lại 2', { exact: true }).waitFor()
     await open(0)
     await button('Mở lại xử lý').click()
     await request.waitFor()

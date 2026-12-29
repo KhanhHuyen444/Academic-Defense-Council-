@@ -29,9 +29,9 @@ export function RubricSummary({ assessment }: { assessment: AI | IndependentAsse
         return <div key={code}>
           <dt>{code}</dt>
           <dd>
-            <strong>{score == null ? 'Chưa có dữ liệu' : `Mức ${score}`}</strong>
+            <strong className="editorial-numeric">{score == null ? 'Chưa có dữ liệu' : `Mức ${score}`}</strong>
             {Array.isArray(evidence_turns) && evidence_turns.length > 0 && (
-              <span> · Lượt dẫn chứng {evidence_turns.join(', ')}</span>
+              <span className="editorial-numeric"> · Lượt dẫn chứng {evidence_turns.join(', ')}</span>
             )}
             {text && <p>{text}</p>}
           </dd>

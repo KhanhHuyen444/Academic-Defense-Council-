@@ -1,9 +1,20 @@
 import { useId, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
-import { COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
+import { BookOpen, ChevronDown, FlaskConical, Scale } from 'lucide-react'
+import { COUNCIL_EXPERT_BY_ROLE, type ExpertIconKey } from '@/config/councilExperts'
 import type { QuestionStrategy } from '@/types/contract'
 import type { ReviewCitation, ReviewTurn } from '../review.types'
 import styles from '../review.module.css'
+
+const EXPERT_ICONS: Record<ExpertIconKey, typeof BookOpen> = {
+  research: BookOpen,
+  method: FlaskConical,
+  critical: Scale,
+}
+
+const INPUT_MODE_LABELS: Record<string, string> = {
+  CHAT: 'Văn bản',
+  VOICE: 'Giọng nói',
+}
 
 const strategies: Record<QuestionStrategy, string> = {
   OPENING: 'Mở đầu',
@@ -69,20 +80,28 @@ interface TurnProps {
 }
 
 function TranscriptTurn({ id, turn, notes, expanded, onToggle }: TurnProps) {
-  const expert = COUNCIL_EXPERT_BY_ROLE[turn.agent_role]?.name ?? 'Chuyên gia hội đồng'
+  const expertConfig = COUNCIL_EXPERT_BY_ROLE[turn.agent_role]
+  const expert = expertConfig?.name ?? 'Chuyên gia hội đồng'
+  const ExpertIcon = expertConfig ? EXPERT_ICONS[expertConfig.iconKey] : null
+  const accent = expertConfig ? `var(${expertConfig.accentVar})` : undefined
   const strategy = Object.hasOwn(strategies, turn.strategy) ? strategies[turn.strategy] : null
   const question = turn.raw_ai_question.replace(/^\[DEMO\]\s*/, '')
   const answer = turn.student_answer?.replace(/^\[DEMO\]\s*/, '')
+  const rawMode = (turn as { input_mode?: string }).input_mode
+  const modeLabel = rawMode ? (INPUT_MODE_LABELS[rawMode] ?? rawMode) : null
   return (
     <li className={styles.turn}>
       <h3>
         <button type="button" className={styles.turnToggle} aria-expanded={expanded}
           aria-controls={id} onClick={onToggle}>
-          <span className={styles.number}>
+          <span className={styles.number} style={accent ? { color: accent } : undefined}>
             <span className="sr-only">Lượt </span>{String(turn.turn_index).padStart(2, '0')}
           </span>
-          <span className={styles.expert}>
-            {expert}
+          <span className={styles.expert} style={accent ? { color: accent } : undefined}>
+            <span className="inline-flex items-center gap-1.5 !border-0 !p-0 !text-[inherit] !font-semibold">
+              {ExpertIcon && <ExpertIcon size={15} strokeWidth={1.8} aria-hidden />}
+              {expert}
+            </span>
             {strategy && <span>{strategy}</span>}
           </span>
           <ChevronDown size={18} aria-hidden />
@@ -104,7 +123,9 @@ function TranscriptTurn({ id, turn, notes, expanded, onToggle }: TurnProps) {
                 </sup>
               ))}
             </p>
-            <p className={styles.answerLabel}>Câu trả lời của sinh viên</p>
+            <p className={styles.answerLabel}>
+              Câu trả lời của sinh viên{modeLabel ? ` · ${modeLabel}` : ''}
+            </p>
             <p className={styles.answer}>
               {answer?.trim() ? answer : <em className="text-muted-foreground">Chưa có câu trả lời.</em>}
             </p>
@@ -138,7 +159,10 @@ export function SessionTranscript({ turns }: { turns: readonly ReviewTurn[] }) {
   return (
     <section className={styles.transcript} aria-labelledby={prefix + '-title'}>
       <div className={styles.transcriptHeader}>
-        <h2 id={prefix + '-title'}>Biên bản hỏi – đáp <span>({turns.length} lượt)</span></h2>
+        <div>
+          <p className={styles.stepLabel}>Bước 1 · Biên bản phản biện</p>
+          <h2 id={prefix + '-title'}>Biên bản hỏi – đáp <span>({turns.length} lượt)</span></h2>
+        </div>
         {turns.length > 0 && (
           <button type="button" aria-controls={prefix + '-list'}
             onClick={() => setClosed(allOpen ? new Set(entries.map(entry => entry.id)) : new Set())}>
