@@ -376,6 +376,49 @@ test('rejects invalid citations and mismatched chunk provenance', async () => {
   pSanitized.state_snapshot.state.history[0].evidence_chunks = sanitizedEv;
   const ok = await clientWith(async () => Response.json(pSanitized)).startDefense(startRequest());
   assert.deepEqual(ok.evidence_chunks, sanitizedEv);
+
+  // Reject raw PII that was masked before sending to LLM
+  const pRawPii = startPayload();
+  pRawPii.state_snapshot.state.last_retrieved_chunks[0].content =
+    'Sinh viên thực hiện: Nguyễn Thái Bình\nEmail: binh@example.com\nGiảm sai lệch tồn kho.';
+  const rawPiiEv = [{ chunk_id: chunk1Id, page_number: 3, snippet: 'Sinh viên thực hiện: Nguyễn Thái Bình' }];
+  pRawPii.evidence_chunks = rawPiiEv;
+  pRawPii.state_snapshot.state.history[0].evidence_chunks = rawPiiEv;
+  await assert.rejects(
+    clientWith(async () => Response.json(pRawPii)).startDefense(startRequest()),
+    fails('INVALID_CITATION'),
+  );
+
+  // Reject snippet truncated beyond 700 Unicode code points
+  const pTruncated = startPayload();
+  const unicodePrefix = 'Đề tài nghiên cứu hệ thống dự báo tồn kho bán lẻ. '.repeat(15); // 750 code points (> 700)
+  pTruncated.state_snapshot.state.last_retrieved_chunks[0].content =
+    unicodePrefix + 'ĐOẠN_NẰM_NGOÀI_700_KÝ_TỰ';
+  const outsideEv = [{ chunk_id: chunk1Id, page_number: 3, snippet: 'ĐOẠN_NẰM_NGOÀI_700_KÝ_TỰ' }];
+  pTruncated.evidence_chunks = outsideEv;
+  pTruncated.state_snapshot.state.history[0].evidence_chunks = outsideEv;
+  await assert.rejects(
+    clientWith(async () => Response.json(pTruncated)).startDefense(startRequest()),
+    fails('INVALID_CITATION'),
+  );
+
+  // Reject citation referencing chunk ranked #5 (outside top-4 by score)
+  const rank5Id = '40000000-0000-4000-8000-000000000005';
+  const pRank5 = startPayload();
+  pRank5.state_snapshot.state.last_retrieved_chunks = [
+    { chunk_id: '40000000-0000-4000-8000-000000000001', page_number: 1, content: 'Top 1 chunk', score: 0.95 },
+    { chunk_id: '40000000-0000-4000-8000-000000000002', page_number: 2, content: 'Top 2 chunk', score: 0.90 },
+    { chunk_id: '40000000-0000-4000-8000-000000000003', page_number: 3, content: 'Top 3 chunk', score: 0.85 },
+    { chunk_id: '40000000-0000-4000-8000-000000000004', page_number: 4, content: 'Top 4 chunk', score: 0.80 },
+    { chunk_id: rank5Id, page_number: 5, content: 'Rank 5 chunk excluded from prompt', score: 0.40 },
+  ];
+  const rank5Ev = [{ chunk_id: rank5Id, page_number: 5, snippet: 'Rank 5 chunk excluded from prompt' }];
+  pRank5.evidence_chunks = rank5Ev;
+  pRank5.state_snapshot.state.history[0].evidence_chunks = rank5Ev;
+  await assert.rejects(
+    clientWith(async () => Response.json(pRank5)).startDefense(startRequest()),
+    fails('INVALID_CITATION'),
+  );
 });
 
 test('rejects mutated history, wrong pending answer, and changed domain_context or max_followups_per_topic', async () => {

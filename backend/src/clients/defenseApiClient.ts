@@ -179,6 +179,10 @@ interface DefenseClientOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+// Must stay aligned with DEFAULT_MAX_RAG_CHUNKS and DEFAULT_MAX_CHARS_PER_CHUNK
+// in ai-service/app/agents/prompts.py (prepare_rag_chunks).
+const PYTHON_MAX_RAG_CHUNKS = 4;
+const PYTHON_MAX_CHARS_PER_CHUNK = 700;
 const VALID_AGENTS = new Set<string>(agents);
 const VALID_STRATEGIES = new Set<string>(strategies);
 const VALID_ASSESSMENTS = new Set<string>(ANSWER_ASSESSMENTS);
@@ -642,6 +646,29 @@ function parseStateSnapshot(value: unknown, expect: SnapshotExpectations): Defen
   };
 }
 
+function prepareEffectiveSentChunks(
+  retrievedChunks: DefenseRetrievedChunk[],
+): Map<string, { page_number: number; effective_content: string }> {
+  // Mirrors prepare_rag_chunks() in ai-service/app/agents/prompts.py:
+  // top 4 by descending score -> sanitize PII -> trim -> slice 700 Unicode code points -> rstrip.
+  const selected = [...retrievedChunks]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, PYTHON_MAX_RAG_CHUNKS);
+  const byId = new Map<string, { page_number: number; effective_content: string }>();
+  for (const chunk of selected) {
+    const cleaned = sanitizePiiLikePython(chunk.content).trim();
+    const chars = Array.from(cleaned);
+    const effective = chars.length > PYTHON_MAX_CHARS_PER_CHUNK
+      ? chars.slice(0, PYTHON_MAX_CHARS_PER_CHUNK).join('').trimEnd()
+      : cleaned;
+    byId.set(chunk.chunk_id.toLowerCase(), {
+      page_number: chunk.page_number,
+      effective_content: effective,
+    });
+  }
+  return byId;
+}
+
 function validateCitationsAgainstRetrieved(
   evidenceChunks: DefenseEvidenceChunk[],
   retrievedChunks: DefenseRetrievedChunk[],
@@ -650,22 +677,18 @@ function validateCitationsAgainstRetrieved(
   if (latestHistoryEvidence && !sameEvidenceChunks(evidenceChunks, latestHistoryEvidence)) {
     throw new DefenseApiError('INVALID_CITATION');
   }
-  if (retrievedChunks.length > 0 && evidenceChunks.length === 0) {
+  const sentById = prepareEffectiveSentChunks(retrievedChunks);
+  if (sentById.size > 0 && evidenceChunks.length === 0) {
     throw new DefenseApiError('INVALID_CITATION');
   }
-  const byId = new Map<string, DefenseRetrievedChunk>();
-  for (const chunk of retrievedChunks) {
-    byId.set(chunk.chunk_id.toLowerCase(), chunk);
-  }
   for (const ev of evidenceChunks) {
-    const source = byId.get(ev.chunk_id.toLowerCase());
+    const source = sentById.get(ev.chunk_id.toLowerCase());
     if (!source || source.page_number !== ev.page_number) {
       throw new DefenseApiError('INVALID_CITATION');
     }
     const normSnippet = normalizeWhitespace(ev.snippet);
-    const normRaw = normalizeWhitespace(source.content);
-    const normSanitized = normalizeWhitespace(sanitizePiiLikePython(source.content));
-    if (!normSnippet || (!normRaw.includes(normSnippet) && !normSanitized.includes(normSnippet))) {
+    const normEffective = normalizeWhitespace(source.effective_content);
+    if (!normSnippet || !normEffective.includes(normSnippet)) {
       throw new DefenseApiError('INVALID_CITATION');
     }
   }

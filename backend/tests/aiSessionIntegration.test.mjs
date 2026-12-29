@@ -490,6 +490,36 @@ test('AI Create rejects UPLOADED document, missing DomainContext, and foreign ow
   assert.equal(fetchCalls, 0);
 });
 
+test('AI Create rejects persistence when DomainContext changes before lock is acquired', async () => {
+  const mem = createMemoryDb();
+  let startCalled = 0;
+  const client = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      startCalled++;
+      const body = JSON.parse(init.body);
+      // Simulate concurrent re-ingest updating DomainContext while AI call is in flight (outside tx)
+      mem.documents.get(thesisId).domainContext = {
+        ...domainContext(thesisId),
+        summary: 'Tóm tắt mới sau re-ingest đồng thời.',
+      };
+      return Response.json(buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id));
+    },
+  });
+  const service = createSessionService({
+    db: mem.db,
+    openingProvider: () => createOpeningProvider('AI', { client }),
+  });
+
+  await assert.rejects(
+    service.create({ thesis_id: thesisId }, actor),
+    { code: 'DOCUMENT_NOT_READY' },
+  );
+  assert.equal(startCalled, 1);
+  assert.equal(mem.sessions.size, 0);
+  assert.equal(mem.turns.size, 0);
+});
+
 test('AI failure does not persist answer/turn, preserves error tech_logs, and invalid DB snapshot fails cleanly', async () => {
   const mem = createMemoryDb();
   const failures = [];

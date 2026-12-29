@@ -207,7 +207,10 @@ export function createSessionService({
           state: { session_id: id, thesis_id: thesisId, condition: 'C', turn_index: 1, current_turn_id: turnId },
         };
     return write(id, async tx => {
-      await documentForCreate(tx, actor, thesisId, true, mode);
+      const lockedContext = await documentForCreate(tx, actor, thesisId, true, mode);
+      if (mode === 'AI' && !isDeepStrictEqual(lockedContext, domainContext)) {
+        throw new SessionError('DOCUMENT_NOT_READY');
+      }
       const row = await tx.defenseSession.create({ data: { id, thesisId, userId: actor.id,
         status: 'ACTIVE', condition: 'C', sharedState: sharedState as unknown as Prisma.InputJsonValue } });
       const turn = await tx.defenseTurn.create({ data: questionRow(id, turnId, 1, question) });
