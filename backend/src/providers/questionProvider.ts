@@ -1,8 +1,9 @@
-import type {
-  AnswerAssessment,
-  DefenseStateSnapshot,
-  DefenseTechLog,
-  DefenseTechLogRecord,
+import {
+  ANSWER_ASSESSMENTS,
+  type AnswerAssessment,
+  type DefenseStateSnapshot,
+  type DefenseTechLog,
+  type DefenseTechLogRecord,
 } from '../clients/defenseApiClient.js';
 import type { DomainContextDto } from '../dto/documentDto.js';
 import type { EvidenceChunk } from '../dto/sessionDto.js';
@@ -74,7 +75,11 @@ export function validateAiQuestion(value: unknown, phase: 'opening' | 'next'): Q
       !isRecord(tech_log) || !Array.isArray(tech_logs)) {
     throw new SessionError('QUESTION_PROVIDER_ERROR');
   }
-  if (phase === 'next' && typeof answer_assessment !== 'string') {
+  if (
+    phase === 'next' &&
+    (typeof answer_assessment !== 'string' ||
+      !(ANSWER_ASSESSMENTS as readonly string[]).includes(answer_assessment))
+  ) {
     throw new SessionError('QUESTION_PROVIDER_ERROR');
   }
   const normalizedChunks: EvidenceChunk[] = [];
@@ -118,7 +123,7 @@ export async function requestQuestion(
   } catch (error) {
     if (error instanceof SessionError && (error.code === 'QUESTION_PROVIDER_ERROR' ||
         error.code === 'QUESTION_PROVIDER_UNAVAILABLE' || error.code === 'QUESTION_PROVIDER_TIMEOUT')) {
-      throw new SessionError(error.code);
+      throw new SessionError(error.code, error.techLogs);
     }
     throw new SessionError('INTERNAL_ERROR');
   }

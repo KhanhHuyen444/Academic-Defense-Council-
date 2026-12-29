@@ -922,13 +922,33 @@ export function createDefenseApiClient(options: DefenseClientOptions = {}) {
   async function startDefense(request: DefenseStartRequest): Promise<DefenseStartResponse> {
     validateStartRequest(request);
     const payload = await postJson('/defense/start', request);
-    return parseStartResponse(payload, request);
+    try {
+      return parseStartResponse(payload, request);
+    } catch (error) {
+      if (error instanceof DefenseApiError && error.techLogs.length === 0 && isObject(payload)) {
+        const preserved = parseErrorTechLogs(payload.tech_logs);
+        if (preserved.length > 0) {
+          throw new DefenseApiError(error.code, error.httpStatus, error.errorCode, preserved);
+        }
+      }
+      throw error;
+    }
   }
 
   async function respondDefense(request: DefenseRespondRequest): Promise<DefenseRespondResponse> {
     validateRespondRequest(request);
     const payload = await postJson('/defense/respond', request);
-    return parseRespondResponse(payload, request);
+    try {
+      return parseRespondResponse(payload, request);
+    } catch (error) {
+      if (error instanceof DefenseApiError && error.techLogs.length === 0 && isObject(payload)) {
+        const preserved = parseErrorTechLogs(payload.tech_logs);
+        if (preserved.length > 0) {
+          throw new DefenseApiError(error.code, error.httpStatus, error.errorCode, preserved);
+        }
+      }
+      throw error;
+    }
   }
 
   return { startDefense, respondDefense };

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
-import type {
-  AnswerAssessment,
-  DefenseTechLog,
-  DefenseTechLogRecord,
+import {
+  ANSWER_ASSESSMENTS,
+  type AnswerAssessment,
+  type DefenseTechLog,
+  type DefenseTechLogRecord,
 } from '../clients/defenseApiClient.js';
 import type { DomainContextDto } from '../dto/documentDto.js';
 import { prisma } from '../lib/prisma.js';
@@ -18,6 +19,10 @@ import { readDomainContext } from '../utils/domainContextValidation.js';
 import { validateSessionState } from '../utils/sessionStateValidation.js';
 import { validateCreateSession, validateEndSession, validateGetSession, validateSubmitTurn } from '../utils/sessionValidation.js';
 import { isValidUuid } from '../utils/validation.js';
+import {
+  persistTechnicalLogsInTx,
+  persistTechnicalLogsStandalone,
+} from './technicalLogPersistence.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -189,7 +194,21 @@ export function createSessionService({
       condition: 'C' as const,
       ...(mode === 'AI' ? { max_followups_per_topic: 3, domain_context: domainContext } : {}),
     };
-    const question = await requestQuestion(provider, { phase: 'opening', context });
+    let question: Question;
+    try {
+      question = await requestQuestion(provider, { phase: 'opening', context });
+    } catch (error) {
+      if (mode === 'AI' && error instanceof SessionError && error.techLogs?.length) {
+        await persistTechnicalLogsStandalone(db, {
+          logs: error.techLogs,
+          sessionId: null,
+          requestSessionId: id,
+          generatedTurnIndex: 1,
+          resultUsed: false,
+        });
+      }
+      throw error;
+    }
     const turnId = mode === 'AI' ? question.turn_id! : randomUUID();
     if (mode === 'AI' && !question.state_snapshot) throw new SessionError('QUESTION_PROVIDER_ERROR');
     const sharedState: SessionEnvelope = provider.provenance.mode === 'AI'
@@ -206,30 +225,51 @@ export function createSessionService({
           revision: 1,
           state: { session_id: id, thesis_id: thesisId, condition: 'C', turn_index: 1, current_turn_id: turnId },
         };
-    return write(id, async tx => {
-      const lockedContext = await documentForCreate(tx, actor, thesisId, true, mode);
-      if (mode === 'AI' && !isDeepStrictEqual(lockedContext, domainContext)) {
-        throw new SessionError('DOCUMENT_NOT_READY');
-      }
-      const row = await tx.defenseSession.create({ data: { id, thesisId, userId: actor.id,
-        status: 'ACTIVE', condition: 'C', sharedState: sharedState as unknown as Prisma.InputJsonValue } });
-      const turn = await tx.defenseTurn.create({ data: questionRow(id, turnId, 1, question) });
-      validateSessionState(row.sharedState, { ...row, turns: [turn] }, 'CREATE');
-      if (mode === 'AI') {
-        const allLogs = [...(question.tech_logs ?? [])];
-        emitTelemetry({
-          sessionId: id,
-          phase: 'opening',
-          classification_logs: [],
-          generatedTurnId: turnId,
+    const allLogs = mode === 'AI' ? [...(question.tech_logs ?? [])] : [];
+    try {
+      return await write(id, async tx => {
+        const lockedContext = await documentForCreate(tx, actor, thesisId, true, mode);
+        if (mode === 'AI' && !isDeepStrictEqual(lockedContext, domainContext)) {
+          throw new SessionError('DOCUMENT_NOT_READY');
+        }
+        const row = await tx.defenseSession.create({ data: { id, thesisId, userId: actor.id,
+          status: 'ACTIVE', condition: 'C', sharedState: sharedState as unknown as Prisma.InputJsonValue } });
+        const turn = await tx.defenseTurn.create({ data: questionRow(id, turnId, 1, question) });
+        validateSessionState(row.sharedState, { ...row, turns: [turn] }, 'CREATE');
+        if (mode === 'AI') {
+          await persistTechnicalLogsInTx(tx, {
+            logs: allLogs,
+            sessionId: id,
+            requestSessionId: id,
+            generatedTurnIndex: 1,
+            resultUsed: true,
+          });
+          emitTelemetry({
+            sessionId: id,
+            phase: 'opening',
+            classification_logs: [],
+            generatedTurnId: turnId,
+            generatedTurnIndex: 1,
+            generation_log: question.tech_log,
+            generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
+            tech_logs: allLogs,
+          });
+        }
+        return { result: mapCreateSession(row, turn), changed: true };
+      });
+    } catch (error) {
+      if (mode === 'AI' && allLogs.length > 0) {
+        const unknownCommit = error instanceof SessionError && error.code === 'SESSION_COMMIT_UNKNOWN';
+        await persistTechnicalLogsStandalone(db, {
+          logs: allLogs,
+          sessionId: null,
+          requestSessionId: id,
           generatedTurnIndex: 1,
-          generation_log: question.tech_log,
-          generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
-          tech_logs: allLogs,
+          resultUsed: unknownCommit ? null : false,
         });
       }
-      return { result: mapCreateSession(row, turn), changed: true };
-    });
+      throw error;
+    }
   }
 
   async function submit(sessionId: unknown, input: unknown, user?: AuthUser) {
@@ -239,73 +279,125 @@ export function createSessionService({
     const before = await read(tx => load(tx, actor, id, false));
     const envelope = pending(before, turnId);
     const provider = resolve(envelope);
-    const question = await requestQuestion(provider, {
-      phase: 'next',
-      context: {
-        ...envelope.state,
-        current_turn_id: turnId,
-        ...(envelope.provider.mode === 'AI' && 'state_snapshot' in envelope
-          ? {
-              student_answer: body.student_answer,
-              input_mode: body.input_mode,
-              state_snapshot: envelope.state_snapshot,
-            }
-          : {}),
-      },
-    });
-    const nextId = envelope.provider.mode === 'AI' ? question.turn_id! : randomUUID();
-    if (envelope.provider.mode === 'AI' && !question.state_snapshot) {
-      throw new SessionError('QUESTION_PROVIDER_ERROR');
-    }
-    return write(id, async tx => {
-      const row = await load(tx, actor, id, true);
-      const state = pending(row, turnId);
-      if (!isDeepStrictEqual(row, before)) throw new SessionError('TURN_CONFLICT');
-      const index = state.state.turn_index;
-      const updated = await tx.defenseTurn.updateMany({
-        where: { id: turnId, sessionId: id, turnIndex: index, studentAnswer: null },
-        data: { studentAnswer: body.student_answer, inputMode: body.input_mode },
+    const isAi = envelope.provider.mode === 'AI';
+    const answeredTurnIndex = envelope.state.turn_index;
+    const generatedTurnIndex = answeredTurnIndex + 1;
+    let question: Question;
+    try {
+      question = await requestQuestion(provider, {
+        phase: 'next',
+        context: {
+          ...envelope.state,
+          current_turn_id: turnId,
+          ...(isAi && 'state_snapshot' in envelope
+            ? {
+                student_answer: body.student_answer,
+                input_mode: body.input_mode,
+                state_snapshot: envelope.state_snapshot,
+              }
+            : {}),
+        },
       });
-      if (updated.count !== 1) throw new SessionError('TURN_CONFLICT');
-      await tx.defenseTurn.create({ data: questionRow(row.id, nextId, index + 1, question) });
-      const nextSharedState: SessionEnvelope = state.provider.mode === 'AI'
-        ? {
-            schema_version: 1,
-            provider: { ...state.provider },
-            revision: state.revision + 1,
-            state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
-            state_snapshot: question.state_snapshot!,
-          }
-        : {
-            schema_version: 1,
-            provider: { ...state.provider },
-            revision: state.revision + 1,
-            state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
-          };
-      const saved = await tx.defenseSession.update({
-        where: { id },
-        data: { sharedState: nextSharedState as unknown as Prisma.InputJsonValue },
-        include: { turns: { orderBy: { turnIndex: 'asc' } } },
-      });
-      validateSessionState(saved.sharedState, saved, 'SUBMIT');
-      if (state.provider.mode === 'AI') {
-        const allLogs = [...(question.tech_logs ?? [])];
-        emitTelemetry({
+    } catch (error) {
+      if (isAi && error instanceof SessionError && error.techLogs?.length) {
+        await persistTechnicalLogsStandalone(db, {
+          logs: error.techLogs,
           sessionId: id,
-          phase: 'next',
-          answeredTurnId: turnId,
-          answeredTurnIndex: index,
-          answer_assessment: question.answer_assessment,
-          classification_logs: allLogs.filter(log => log.phase === 'ANSWER_CLASSIFICATION'),
-          generatedTurnId: nextId,
-          generatedTurnIndex: index + 1,
-          generation_log: question.tech_log,
-          generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
-          tech_logs: allLogs,
+          requestSessionId: id,
+          answeredTurnIndex,
+          generatedTurnIndex,
+          resultUsed: false,
         });
       }
-      return { result: mapSubmitTurn(saved, saved.turns[index - 1], saved.turns[index]), changed: true };
-    });
+      throw error;
+    }
+    const nextId = isAi ? question.turn_id! : randomUUID();
+    if (isAi && !question.state_snapshot) {
+      throw new SessionError('QUESTION_PROVIDER_ERROR');
+    }
+    if (
+      isAi &&
+      (!question.answer_assessment ||
+        !(ANSWER_ASSESSMENTS as readonly string[]).includes(question.answer_assessment))
+    ) {
+      throw new SessionError('QUESTION_PROVIDER_ERROR');
+    }
+    const allLogs = isAi ? [...(question.tech_logs ?? [])] : [];
+    try {
+      return await write(id, async tx => {
+        const row = await load(tx, actor, id, true);
+        const state = pending(row, turnId);
+        if (!isDeepStrictEqual(row, before)) throw new SessionError('TURN_CONFLICT');
+        const index = state.state.turn_index;
+        const updated = await tx.defenseTurn.updateMany({
+          where: { id: turnId, sessionId: id, turnIndex: index, studentAnswer: null },
+          data: {
+            studentAnswer: body.student_answer,
+            inputMode: body.input_mode,
+            ...(state.provider.mode === 'AI' ? { answerAssessment: question.answer_assessment } : {}),
+          },
+        });
+        if (updated.count !== 1) throw new SessionError('TURN_CONFLICT');
+        await tx.defenseTurn.create({ data: questionRow(row.id, nextId, index + 1, question) });
+        const nextSharedState: SessionEnvelope = state.provider.mode === 'AI'
+          ? {
+              schema_version: 1,
+              provider: { ...state.provider },
+              revision: state.revision + 1,
+              state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
+              state_snapshot: question.state_snapshot!,
+            }
+          : {
+              schema_version: 1,
+              provider: { ...state.provider },
+              revision: state.revision + 1,
+              state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
+            };
+        const saved = await tx.defenseSession.update({
+          where: { id },
+          data: { sharedState: nextSharedState as unknown as Prisma.InputJsonValue },
+          include: { turns: { orderBy: { turnIndex: 'asc' } } },
+        });
+        validateSessionState(saved.sharedState, saved, 'SUBMIT');
+        if (state.provider.mode === 'AI') {
+          await persistTechnicalLogsInTx(tx, {
+            logs: allLogs,
+            sessionId: id,
+            requestSessionId: id,
+            answeredTurnIndex: index,
+            generatedTurnIndex: index + 1,
+            resultUsed: true,
+          });
+          emitTelemetry({
+            sessionId: id,
+            phase: 'next',
+            answeredTurnId: turnId,
+            answeredTurnIndex: index,
+            answer_assessment: question.answer_assessment,
+            classification_logs: allLogs.filter(log => log.phase === 'ANSWER_CLASSIFICATION'),
+            generatedTurnId: nextId,
+            generatedTurnIndex: index + 1,
+            generation_log: question.tech_log,
+            generation_logs: allLogs.filter(log => log.phase === 'QUESTION_GENERATION'),
+            tech_logs: allLogs,
+          });
+        }
+        return { result: mapSubmitTurn(saved, saved.turns[index - 1], saved.turns[index]), changed: true };
+      });
+    } catch (error) {
+      if (isAi && allLogs.length > 0) {
+        const unknownCommit = error instanceof SessionError && error.code === 'SESSION_COMMIT_UNKNOWN';
+        await persistTechnicalLogsStandalone(db, {
+          logs: allLogs,
+          sessionId: id,
+          requestSessionId: id,
+          answeredTurnIndex,
+          generatedTurnIndex,
+          resultUsed: unknownCommit ? null : false,
+        });
+      }
+      throw error;
+    }
   }
 
   async function get(sessionId: unknown, user?: AuthUser) {

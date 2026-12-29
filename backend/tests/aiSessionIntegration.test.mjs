@@ -5,6 +5,7 @@ import { AiQuestionProvider } from '../dist/providers/aiQuestionProvider.js';
 import { MockQuestionProvider } from '../dist/providers/mockQuestionProvider.js';
 import { createOpeningProvider, resolveQuestionProvider } from '../dist/providers/providerResolver.js';
 import { createSessionService } from '../dist/services/sessionService.js';
+import { deduplicateTechLogs, buildTechnicalLogRows } from '../dist/services/technicalLogPersistence.js';
 import { SessionError, SessionMetadataError } from '../dist/types/sessionError.js';
 import { inspectEnvelope, inspectSessionState } from '../dist/utils/sessionStateValidation.js';
 
@@ -189,14 +190,15 @@ function buildRespondResponse(reqBody, nextTurnId, clsCallId, qCallId, assessmen
   };
 }
 
-function createMemoryDb() {
+function createMemoryDb(hooks = {}) {
   const users = new Map([[userId, { id: userId, email: actor.email, role: 'STUDENT' }]]);
   const documents = new Map([
     [thesisId, { id: thesisId, userId, status: 'READY', domainContext: domainContext(thesisId) }],
     [uploadedThesisId, { id: uploadedThesisId, userId, status: 'UPLOADED', domainContext: null }],
   ]);
-  const sessions = new Map();
-  const turns = new Map();
+  let sessions = new Map();
+  let turns = new Map();
+  let technicalLogs = new Map();
   let clock = Date.parse('2026-12-29T01:00:00.000Z');
   const nextDate = () => new Date((clock += 1000));
 
@@ -280,6 +282,10 @@ function createMemoryDb() {
     },
     defenseTurn: {
       async create({ data }) {
+        if (hooks.onTurnCreateError) {
+          const err = hooks.onTurnCreateError();
+          if (err) throw err;
+        }
         const row = {
           id: data.id,
           sessionId: data.sessionId,
@@ -288,6 +294,7 @@ function createMemoryDb() {
           strategy: data.strategy,
           rawAiQuestion: data.rawAiQuestion,
           studentAnswer: null,
+          answerAssessment: null,
           inputMode: 'CHAT',
           evidenceChunks: structuredClone(data.evidenceChunks),
           createdAt: nextDate(),
@@ -302,19 +309,64 @@ function createMemoryDb() {
         }
         row.studentAnswer = data.studentAnswer;
         row.inputMode = data.inputMode;
+        if (data.answerAssessment !== undefined) {
+          row.answerAssessment = data.answerAssessment;
+        }
         return { count: 1 };
+      },
+    },
+    technicalLog: {
+      async createMany({ data, skipDuplicates }) {
+        let count = 0;
+        for (const item of data) {
+          const key = item.callId.toLowerCase();
+          if (technicalLogs.has(key)) {
+            if (skipDuplicates) continue;
+            const err = new Error('Unique constraint failed on call_id');
+            err.code = 'P2002';
+            throw err;
+          }
+          technicalLogs.set(key, structuredClone({ ...item, createdAt: nextDate() }));
+          count++;
+        }
+        return { count };
       },
     },
   };
 
+  let txQueue = Promise.resolve();
+
   return {
     users,
     documents,
-    sessions,
-    turns,
+    get sessions() { return sessions; },
+    get turns() { return turns; },
+    get technicalLogs() { return technicalLogs; },
     db: {
-      async $transaction(fn) {
-        return fn(tx);
+      $transaction(fn) {
+        const run = async () => {
+          const snapSessions = structuredClone(sessions);
+          const snapTurns = structuredClone(turns);
+          const snapLogs = structuredClone(technicalLogs);
+          try {
+            const result = await fn(tx);
+            if (hooks.afterCommitError) {
+              const err = hooks.afterCommitError();
+              if (err) throw err;
+            }
+            return result;
+          } catch (err) {
+            if (!hooks.keepCommitOnAfterCommitError) {
+              sessions = snapSessions;
+              turns = snapTurns;
+              technicalLogs = snapLogs;
+            }
+            throw err;
+          }
+        };
+        const next = txQueue.then(run, run);
+        txQueue = next.then(() => undefined, () => undefined);
+        return next;
       },
     },
   };
@@ -428,6 +480,49 @@ test('AI session full lifecycle: Create, Submit, Restart Recovery, GET, Manual E
   assert.equal(telemetry[2].answer_assessment, 'M1_ADEQUATE');
   assert.equal(telemetry[2].generatedTurnId, aiTurn3Id);
   assert.equal(telemetry[2].generatedTurnIndex, 3);
+
+  // D3.2.3: answer_assessment persisted on exact answered turns, null on pending turn
+  assert.equal(mem.turns.get(aiTurn1Id).answerAssessment, 'M2_PARTIAL');
+  assert.equal(mem.turns.get(aiTurn2Id).answerAssessment, 'M1_ADEQUATE');
+  assert.equal(mem.turns.get(aiTurn3Id).answerAssessment, null);
+
+  // D3.2.3: technical_logs persisted with exact turnIndex mapping, no duplicate tech_log
+  assert.equal(mem.technicalLogs.size, 5);
+  const log1 = mem.technicalLogs.get(call1Id);
+  assert.equal(log1.sessionId, created.session_id);
+  assert.equal(log1.requestSessionId, created.session_id);
+  assert.equal(log1.phase, 'QUESTION_GENERATION');
+  assert.equal(log1.turnIndex, 1);
+  assert.equal(log1.attempt, 1);
+  assert.equal(log1.agentRole, 'RESEARCH_AGENT');
+  assert.equal(log1.strategy, 'OPENING');
+  assert.equal(log1.resultUsed, true);
+
+  const log2Cls = mem.technicalLogs.get(call2ClsId);
+  assert.equal(log2Cls.phase, 'ANSWER_CLASSIFICATION');
+  assert.equal(log2Cls.turnIndex, 1);
+  assert.equal(log2Cls.agentRole, null);
+  assert.equal(log2Cls.strategy, null);
+  assert.equal(log2Cls.resultUsed, true);
+
+  const log2Q = mem.technicalLogs.get(call2QId);
+  assert.equal(log2Q.phase, 'QUESTION_GENERATION');
+  assert.equal(log2Q.turnIndex, 2);
+  assert.equal(log2Q.agentRole, 'RESEARCH_AGENT');
+  assert.equal(log2Q.strategy, 'CLARIFY');
+  assert.equal(log2Q.resultUsed, true);
+
+  const log3Cls = mem.technicalLogs.get(call3ClsId);
+  assert.equal(log3Cls.phase, 'ANSWER_CLASSIFICATION');
+  assert.equal(log3Cls.turnIndex, 2);
+  assert.equal(log3Cls.resultUsed, true);
+
+  const log3Q = mem.technicalLogs.get(call3QId);
+  assert.equal(log3Q.phase, 'QUESTION_GENERATION');
+  assert.equal(log3Q.turnIndex, 3);
+  assert.equal(log3Q.agentRole, 'METHOD_AGENT');
+  assert.equal(log3Q.strategy, 'MOVE_ON');
+  assert.equal(log3Q.resultUsed, true);
 
   // DB vs snapshot history drift detection (role, strategy, question, answer, evidence_chunks)
   const dbSnapshot = {
@@ -568,6 +663,16 @@ test('AI failure does not persist answer/turn, preserves error tech_logs, and in
   }
   assert.equal(failures.length, 3);
   assert.equal(failures[0].techLogs.length, 1);
+  // D3.2.3: failed submit persisted its valid classification log with resultUsed=false
+  const failedClsLog = mem.technicalLogs.get(call2ClsId);
+  assert.ok(failedClsLog);
+  assert.equal(failedClsLog.sessionId, created.session_id);
+  assert.equal(failedClsLog.requestSessionId, created.session_id);
+  assert.equal(failedClsLog.phase, 'ANSWER_CLASSIFICATION');
+  assert.equal(failedClsLog.turnIndex, 1);
+  assert.equal(failedClsLog.resultUsed, false);
+  // Only start log (1) + failed submit classification log (1) = 2; no fake logs for UNAVAILABLE/BAD
+  assert.equal(mem.technicalLogs.size, 2);
 
   // Corrupted state_snapshot in DB -> rejected with SessionMetadataError (mapped to 500 INTERNAL_ERROR, no fallback to MOCK)
   mem.sessions.get(created.session_id).sharedState.state_snapshot.schema_version = 99;
@@ -620,8 +725,19 @@ test('Concurrent AI submits for same pending turn: first wins, second gets TURN_
   const rejected = results.filter(r => r.status === 'rejected');
   assert.equal(fulfilled.length, 1);
   assert.equal(rejected.length, 1);
-  assert.equal(rejected[0].reason.code, 'TURN_CONFLICT');
+  assert.ok(['TURN_ALREADY_ANSWERED', 'TURN_CONFLICT'].includes(rejected[0].reason.code));
   assert.equal(mem.sessions.get(created.session_id).sharedState.revision, 2);
+  // D3.2.3: winner's logs are resultUsed=true, loser's unused AI logs are persisted with resultUsed=false
+  assert.equal(mem.technicalLogs.size, 5);
+  const usedLogs = Array.from(mem.technicalLogs.values()).filter(l => l.resultUsed === true);
+  const unusedLogs = Array.from(mem.technicalLogs.values()).filter(l => l.resultUsed === false);
+  assert.equal(usedLogs.length, 3); // 1 start + 2 winner submit
+  assert.equal(unusedLogs.length, 2); // 2 loser submit
+  for (const log of unusedLogs) {
+    assert.equal(log.sessionId, created.session_id);
+    assert.equal(log.turnIndex, log.phase === 'ANSWER_CLASSIFICATION' ? 1 : 2);
+  }
+  assert.equal(mem.turns.get(aiTurn1Id).answerAssessment, 'M2_PARTIAL');
 });
 
 test('MOCK regression: persisted MOCK session stays MOCK even when DEFENSE_PROVIDER=AI', async () => {
@@ -654,4 +770,251 @@ test('MOCK regression: persisted MOCK session stays MOCK even when DEFENSE_PROVI
   assert.equal(aiCalled, false);
   assert.match(sub.next_turn.raw_ai_question, /^\[DEMO\] /);
   assert.deepEqual(sub.next_turn.evidence_chunks, []);
+  // D3.2.3: MOCK keeps answerAssessment=null and writes 0 technical_logs
+  for (const turn of mem.turns.values()) {
+    assert.equal(turn.answerAssessment, null);
+  }
+  assert.equal(mem.technicalLogs.size, 0);
+});
+
+test('D3.2.3: retry attempts with nullable tokens and duplicate call_id deduplication', async () => {
+  const mem = createMemoryDb();
+  const retryFailCallId = '50000000-0000-4000-8000-000000000091';
+
+  const client = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith('/defense/start')) {
+        const res = buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id);
+        res.tech_logs = [
+          {
+            call_id: retryFailCallId,
+            model_name: 'gemini-3.5-flash-lite',
+            input_tokens: null,
+            output_tokens: null,
+            latency_ms: 410,
+            phase: 'QUESTION_GENERATION',
+            attempt: 1,
+            status: 'FAILED',
+            error_code: 'LLM_RATE_LIMIT',
+            agent_role: 'RESEARCH_AGENT',
+            strategy: 'OPENING',
+          },
+          { ...res.tech_logs[0], attempt: 2 },
+        ];
+        return Response.json(res);
+      }
+      throw new Error('unexpected url');
+    },
+  });
+
+  const service = createSessionService({
+    db: mem.db,
+    openingProvider: () => new AiQuestionProvider({ client }),
+    resolve: raw => resolveQuestionProvider(raw, () => new AiQuestionProvider({ client })),
+  });
+
+  const created = await service.create({ thesis_id: thesisId }, actor);
+  assert.equal(mem.technicalLogs.size, 2);
+
+  const attempt1 = mem.technicalLogs.get(retryFailCallId);
+  assert.equal(attempt1.attempt, 1);
+  assert.equal(attempt1.callStatus, 'FAILED');
+  assert.equal(attempt1.errorType, 'LLM_RATE_LIMIT');
+  assert.equal(attempt1.inputTokens, null);
+  assert.equal(attempt1.outputTokens, null);
+  assert.equal(attempt1.resultUsed, true);
+  assert.equal(attempt1.turnIndex, 1);
+
+  const attempt2 = mem.technicalLogs.get(call1Id);
+  assert.equal(attempt2.attempt, 2);
+  assert.equal(attempt2.callStatus, 'SUCCESS');
+  assert.equal(attempt2.errorType, null);
+  assert.equal(attempt2.inputTokens, 620);
+  assert.equal(attempt2.outputTokens, 45);
+  assert.equal(attempt2.resultUsed, true);
+
+  // Unit check: deduplicateTechLogs drops case-insensitive duplicate call_ids
+  const duped = deduplicateTechLogs([
+    {
+      call_id: call1Id.toUpperCase(),
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: 620,
+      output_tokens: 45,
+      latency_ms: 950,
+      phase: 'QUESTION_GENERATION',
+      attempt: 2,
+      status: 'SUCCESS',
+      error_code: null,
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'OPENING',
+    },
+    {
+      call_id: call1Id.toLowerCase(),
+      model_name: 'gemini-3.5-flash-lite',
+      input_tokens: 999,
+      output_tokens: 99,
+      latency_ms: 999,
+      phase: 'QUESTION_GENERATION',
+      attempt: 2,
+      status: 'SUCCESS',
+      error_code: null,
+      agent_role: 'RESEARCH_AGENT',
+      strategy: 'OPENING',
+    },
+  ]);
+  assert.equal(duped.length, 1);
+  assert.equal(duped[0].input_tokens, 620);
+
+  const rows = buildTechnicalLogRows({
+    logs: duped,
+    sessionId: created.session_id,
+    requestSessionId: created.session_id,
+    generatedTurnIndex: 1,
+    resultUsed: true,
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].callId, call1Id.toLowerCase());
+});
+
+test('D3.2.3: failed Create (HTTP 504 and invalid citation) persists logs with sessionId=null, resultUsed=false', async () => {
+  const mem = createMemoryDb();
+  const failCall1 = '50000000-0000-4000-8000-0000000000a1';
+  const failCall2 = '50000000-0000-4000-8000-0000000000a2';
+  let mode = 'TIMEOUT';
+
+  const client = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (mode === 'TIMEOUT') {
+        return new Response(JSON.stringify({
+          error: { code: 'LLM_TIMEOUT', message: 'timeout' },
+          tech_logs: [{
+            call_id: failCall1,
+            model_name: 'gemini-3.5-flash-lite',
+            input_tokens: null,
+            output_tokens: null,
+            latency_ms: 5000,
+            phase: 'QUESTION_GENERATION',
+            attempt: 1,
+            status: 'FAILED',
+            error_code: 'LLM_TIMEOUT',
+            agent_role: 'RESEARCH_AGENT',
+            strategy: 'OPENING',
+          }],
+        }), { status: 504 });
+      }
+      // HTTP 200 but invalid citation snippet -> DefenseApiError with techLogs preserved
+      const bad = buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id);
+      bad.tech_log.call_id = failCall2;
+      bad.tech_logs[0].call_id = failCall2;
+      bad.evidence_chunks[0].snippet = 'Nội dung không hề tồn tại trong chunk';
+      return Response.json(bad);
+    },
+  });
+
+  const service = createSessionService({
+    db: mem.db,
+    openingProvider: () => new AiQuestionProvider({ client }),
+  });
+
+  await assert.rejects(service.create({ thesis_id: thesisId }, actor), { code: 'QUESTION_PROVIDER_TIMEOUT' });
+  assert.equal(mem.sessions.size, 0);
+  assert.equal(mem.turns.size, 0);
+  const log1 = mem.technicalLogs.get(failCall1);
+  assert.ok(log1);
+  assert.equal(log1.sessionId, null);
+  assert.match(log1.requestSessionId, /^[0-9a-f-]{36}$/i);
+  assert.equal(log1.resultUsed, false);
+  assert.equal(log1.turnIndex, 1);
+
+  mode = 'BAD_CITATION';
+  await assert.rejects(service.create({ thesis_id: thesisId }, actor), { code: 'QUESTION_PROVIDER_ERROR' });
+  assert.equal(mem.sessions.size, 0);
+  const log2 = mem.technicalLogs.get(failCall2);
+  assert.ok(log2);
+  assert.equal(log2.sessionId, null);
+  assert.equal(log2.resultUsed, false);
+  assert.equal(log2.callStatus, 'SUCCESS');
+});
+
+test('D3.2.3: transaction rollback persists standalone logs with resultUsed=false and SESSION_COMMIT_UNKNOWN uses null', async () => {
+  // 1) Create transaction rollback (DB error inside tx before commit) -> sessionId=null, resultUsed=false
+  let failTurnCreate = true;
+  const mem1 = createMemoryDb({
+    onTurnCreateError: () => {
+      if (failTurnCreate) {
+        failTurnCreate = false;
+        const err = new Error('Simulated DB rollback inside tx');
+        err.code = 'P2034';
+        return err;
+      }
+      return null;
+    },
+  });
+  const client1 = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      return Response.json(buildStartResponse(body.session_id, body.thesis_id, aiTurn1Id));
+    },
+  });
+  const service1 = createSessionService({
+    db: mem1.db,
+    openingProvider: () => new AiQuestionProvider({ client: client1 }),
+  });
+
+  await assert.rejects(service1.create({ thesis_id: thesisId }, actor), { code: 'INTERNAL_ERROR' });
+  assert.equal(mem1.sessions.size, 0);
+  const rolledBackLog = mem1.technicalLogs.get(call1Id);
+  assert.ok(rolledBackLog);
+  assert.equal(rolledBackLog.sessionId, null);
+  assert.equal(rolledBackLog.resultUsed, false);
+
+  // 2) Submit SESSION_COMMIT_UNKNOWN (P1017 where commit did NOT land) -> resultUsed=null
+  let failSubmitWrite = false;
+  const mem2 = createMemoryDb({
+    afterCommitError: () => {
+      if (failSubmitWrite) {
+        failSubmitWrite = false;
+        const err = new Error('Server has closed the connection');
+        err.code = 'P1017';
+        return err;
+      }
+      return null;
+    },
+  });
+  const client2 = createDefenseApiClient({
+    baseUrl: 'http://ai.invalid',
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith('/defense/start')) return Response.json(buildStartResponse(body.session_id));
+      failSubmitWrite = true;
+      return Response.json(buildRespondResponse(body, aiTurn2Id, call2ClsId, call2QId));
+    },
+  });
+  const aiFactory2 = () => new AiQuestionProvider({ client: client2 });
+  const service2 = createSessionService({
+    db: mem2.db,
+    openingProvider: () => aiFactory2(),
+    resolve: raw => resolveQuestionProvider(raw, aiFactory2),
+  });
+
+  const created = await service2.create({ thesis_id: thesisId }, actor);
+  await assert.rejects(
+    service2.submit(created.session_id, { turn_id: aiTurn1Id, student_answer: 'Test answer', input_mode: 'CHAT' }, actor),
+    { code: 'SESSION_COMMIT_UNKNOWN' },
+  );
+  // Standalone write persisted with resultUsed=null because commit outcome is unknown
+  const unknownCls = mem2.technicalLogs.get(call2ClsId);
+  const unknownQ = mem2.technicalLogs.get(call2QId);
+  assert.ok(unknownCls);
+  assert.ok(unknownQ);
+  assert.equal(unknownCls.sessionId, created.session_id);
+  assert.equal(unknownCls.resultUsed, null);
+  assert.equal(unknownCls.turnIndex, 1);
+  assert.equal(unknownQ.resultUsed, null);
+  assert.equal(unknownQ.turnIndex, 2);
 });

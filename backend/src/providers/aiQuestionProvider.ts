@@ -24,12 +24,13 @@ export interface AiQuestionProviderOptions {
 }
 
 function mapDefenseError(error: DefenseApiError): SessionError {
+  const logs = error.techLogs.length > 0 ? [...error.techLogs] : undefined;
   if (
     error.code === 'TIMEOUT' ||
     error.httpStatus === 504 ||
     error.errorCode === 'LLM_TIMEOUT'
   ) {
-    return new SessionError('QUESTION_PROVIDER_TIMEOUT');
+    return new SessionError('QUESTION_PROVIDER_TIMEOUT', logs);
   }
   if (
     error.code === 'NETWORK_ERROR' ||
@@ -41,9 +42,9 @@ function mapDefenseError(error: DefenseApiError): SessionError {
     error.errorCode === 'LLM_PROVIDER_MISCONFIGURED' ||
     error.errorCode === 'RAG_RETRIEVAL_UNAVAILABLE'
   ) {
-    return new SessionError('QUESTION_PROVIDER_UNAVAILABLE');
+    return new SessionError('QUESTION_PROVIDER_UNAVAILABLE', logs);
   }
-  return new SessionError('QUESTION_PROVIDER_ERROR');
+  return new SessionError('QUESTION_PROVIDER_ERROR', logs);
 }
 
 export class AiQuestionProvider implements QuestionProvider {

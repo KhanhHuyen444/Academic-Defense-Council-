@@ -1,3 +1,5 @@
+import type { DefenseTechLogRecord } from '../clients/defenseApiClient.js';
+
 export type SessionErrorCode =
   | 'INVALID_REQUEST'
   | 'INVALID_JSON'
@@ -27,7 +29,10 @@ export type SessionErrorCode =
   | 'QUESTION_PROVIDER_TIMEOUT';
 
 export class SessionError extends Error {
-  constructor(readonly code: SessionErrorCode) {
+  constructor(
+    readonly code: SessionErrorCode,
+    readonly techLogs?: readonly DefenseTechLogRecord[],
+  ) {
     super(code);
   }
 }
