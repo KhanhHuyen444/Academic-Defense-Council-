@@ -279,9 +279,12 @@ test('logs documentId, httpStatus and allowlisted errorCode without leaking raw 
   });
   await f.service({ ingest: client.ingestDocument }).processDocumentIngestion(id);
   assert.equal(f.rows.get(id).status, 'FAILED');
-  assert.deepEqual(f.events, [
-    { documentId: id, code: 'HTTP_5XX', httpStatus: 503, errorCode: 'RAG_DB_ERROR' },
-  ]);
+  assert.equal(f.events.length, 1);
+  assert.equal(f.events[0].documentId, id);
+  assert.equal(f.events[0].code, 'HTTP_5XX');
+  assert.equal(f.events[0].httpStatus, 503);
+  assert.equal(f.events[0].errorCode, 'RAG_DB_ERROR');
+  assert.ok(Number.isInteger(f.events[0].durationMs) && f.events[0].durationMs >= 0);
   assert.equal(JSON.stringify(f.events).includes(secret), false);
 });
 
@@ -295,7 +298,12 @@ test('falls back to HTTP_5XX with httpStatus when error body is malformed or cod
     });
     await f.service({ ingest: client.ingestDocument }).processDocumentIngestion(id);
     assert.equal(f.rows.get(id).status, 'FAILED');
-    assert.deepEqual(f.events, [{ documentId: id, code: 'HTTP_5XX', httpStatus: 503 }]);
+    assert.equal(f.events.length, 1);
+    assert.equal(f.events[0].documentId, id);
+    assert.equal(f.events[0].code, 'HTTP_5XX');
+    assert.equal(f.events[0].httpStatus, 503);
+    assert.equal(f.events[0].errorCode, undefined);
+    assert.ok(Number.isInteger(f.events[0].durationMs) && f.events[0].durationMs >= 0);
   }
 });
 
@@ -378,4 +386,55 @@ test('startup recovery returns only IDs that reached READY (skips already-claime
   assert.equal(f.rows.get(id).status, 'FAILED');
   assert.equal(f.rows.get(second).status, 'PROCESSING');
   assert.equal(f.rows.get(third).status, 'READY');
+});
+
+test('logs durationMs and documentId on success, marks downstreamOutcomeUnknown on TIMEOUT, and records errorCode on HTTP error', async t => {
+  // 1) Success logging
+  const fOk = await fixture(t);
+  const successes = [];
+  await fOk.service({ onSuccess: ev => successes.push(ev) }).processDocumentIngestion(id);
+  assert.equal(successes.length, 1);
+  assert.equal(successes[0].documentId, id);
+  assert.equal(successes[0].status, 'READY');
+  assert.equal(typeof successes[0].durationMs, 'number');
+  assert.ok(successes[0].durationMs >= 0);
+
+  // 2) TIMEOUT records downstreamOutcomeUnknown=true, durationMs, marks FAILED without retry or auto-READY
+  const fTimeout = await fixture(t);
+  let timeoutCalls = 0;
+  const timeoutClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    timeoutMs: 25,
+    fetch: async (_, { signal }) => {
+      timeoutCalls++;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  await fTimeout.service({ ingest: timeoutClient.ingestDocument }).processDocumentIngestion(id);
+  assert.equal(timeoutCalls, 1);
+  assert.equal(fTimeout.rows.get(id).status, 'FAILED');
+  assert.equal(fTimeout.events.length, 1);
+  assert.equal(fTimeout.events[0].documentId, id);
+  assert.equal(fTimeout.events[0].code, 'TIMEOUT');
+  assert.equal(fTimeout.events[0].downstreamOutcomeUnknown, true);
+  assert.equal(typeof fTimeout.events[0].durationMs, 'number');
+  assert.ok(fTimeout.events[0].durationMs >= 0);
+
+  // 3) HTTP 503 error records errorCode and durationMs without downstreamOutcomeUnknown
+  const fHttp = await fixture(t);
+  const httpClient = createAIServiceClient({
+    baseUrl: 'http://example.invalid',
+    timeoutMs: 200,
+    fetch: async () => new Response(JSON.stringify({ error: { code: 'LLM_UNAVAILABLE', message: 'secret' } }), { status: 503 }),
+  });
+  await fHttp.service({ ingest: httpClient.ingestDocument }).processDocumentIngestion(id);
+  assert.equal(fHttp.rows.get(id).status, 'FAILED');
+  assert.equal(fHttp.events.length, 1);
+  assert.equal(fHttp.events[0].documentId, id);
+  assert.equal(fHttp.events[0].code, 'HTTP_5XX');
+  assert.equal(fHttp.events[0].httpStatus, 503);
+  assert.equal(fHttp.events[0].errorCode, 'LLM_UNAVAILABLE');
+  assert.equal(fHttp.events[0].downstreamOutcomeUnknown, undefined);
+  assert.equal(typeof fHttp.events[0].durationMs, 'number');
+  assert.equal(JSON.stringify(fHttp.events[0]).includes('secret'), false);
 });

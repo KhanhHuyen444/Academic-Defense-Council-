@@ -19,8 +19,16 @@ const DEFAULT_HEALTH_DELAY_MS = 5_000;
 export interface IngestionIncident {
   documentId: string;
   code: FailureCode;
+  durationMs?: number;
   httpStatus?: number;
   errorCode?: RagContractErrorCode;
+  downstreamOutcomeUnknown?: boolean;
+}
+
+export interface IngestionSuccessEvent {
+  documentId: string;
+  status: 'READY';
+  durationMs: number;
 }
 
 interface IngestionOptions {
@@ -32,6 +40,7 @@ interface IngestionOptions {
   sleep?: (ms: number) => Promise<void>;
   storageRoot?: string;
   report?: (event: IngestionIncident) => void;
+  onSuccess?: (event: IngestionSuccessEvent) => void;
 }
 
 function isTransientRecoveryStopError(error: AIServiceError): boolean {
@@ -52,19 +61,31 @@ export function createRagIngestionService({
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   storageRoot = uploadRoot,
   report = event => console.error('RAG ingestion', event),
+  onSuccess = event => console.info('RAG ingestion completed', event),
 }: IngestionOptions = {}) {
   function record(
     documentId: string,
     code: FailureCode,
-    details?: { httpStatus?: number; errorCode?: RagContractErrorCode },
+    details?: {
+      durationMs?: number;
+      httpStatus?: number;
+      errorCode?: RagContractErrorCode;
+      downstreamOutcomeUnknown?: boolean;
+    },
   ) {
     const event: IngestionIncident = {
       documentId,
       code,
+      ...(details?.durationMs !== undefined ? { durationMs: details.durationMs } : {}),
       ...(details?.httpStatus !== undefined ? { httpStatus: details.httpStatus } : {}),
       ...(details?.errorCode !== undefined ? { errorCode: details.errorCode } : {}),
+      ...(details?.downstreamOutcomeUnknown ? { downstreamOutcomeUnknown: true } : {}),
     };
     try { report(event); } catch { /* Reporting must not interrupt processing. */ }
+  }
+
+  function recordSuccess(documentId: string, durationMs: number) {
+    try { onSuccess({ documentId, status: 'READY', durationMs }); } catch { /* Logging must not interrupt processing. */ }
   }
 
   async function runDocumentIngestion(documentId: string): Promise<IngestionOutcome> {
@@ -86,6 +107,7 @@ export function createRagIngestionService({
 
     let failure: FailureCode = 'PROCESSING_FAILED';
     let transientFailure = false;
+    let ingestStartedAt: number | undefined;
     try {
       const document = await db.document.findUnique({
         where: { id: documentId }, select: { filePath: true },
@@ -106,7 +128,9 @@ export function createRagIngestionService({
         ? (aiRoot.startsWith('/') ? posix.join(aiRoot, relativePath) : win32.join(aiRoot, relativePath))
         : localPath;
       failure = 'PROCESSING_FAILED';
+      ingestStartedAt = Date.now();
       const result = await ingest(documentId, aiPath);
+      const durationMs = Math.max(0, Date.now() - ingestStartedAt);
       failure = 'DATABASE_COMPLETE_FAILED';
       const updated = await db.document.updateMany({
         where: { id: documentId, status: 'PROCESSING' },
@@ -115,7 +139,10 @@ export function createRagIngestionService({
           domainContext: { ...result.domain_context },
         },
       });
-      if (updated.count === 1) return 'READY';
+      if (updated.count === 1) {
+        recordSuccess(documentId, durationMs);
+        return 'READY';
+      }
 
       // Completion update affected != 1 row: always report incident and re-check status
       // so a row still stuck in PROCESSING moves to FAILED without overwriting READY/FAILED.
@@ -147,14 +174,19 @@ export function createRagIngestionService({
       }
       return 'FAILED_LOCAL';
     } catch (error) {
+      const durationMs = ingestStartedAt !== undefined ? Math.max(0, Date.now() - ingestStartedAt) : undefined;
       if (error instanceof AIServiceError) {
         transientFailure = isTransientRecoveryStopError(error);
         record(documentId, error.code, {
+          durationMs,
           httpStatus: error.httpStatus,
           errorCode: error.errorCode,
+          // Client-side TIMEOUT aborts waiting for FastAPI, so downstream RAG ingestion
+          // (chunk upsert / DomainContext extraction) may still complete after timeout.
+          downstreamOutcomeUnknown: error.code === 'TIMEOUT',
         });
       } else {
-        record(documentId, failure);
+        record(documentId, failure, { durationMs });
       }
     }
     try {
