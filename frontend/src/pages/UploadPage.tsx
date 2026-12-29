@@ -230,7 +230,7 @@ function StudentUpload() {
           >
             <Card
               className={cn(
-                'min-w-0 p-4 transition-colors duration-300 sm:p-8',
+                'min-w-0 border-t-2 border-t-primary p-4 transition-colors duration-300 sm:p-8',
                 highlightWorkspace && 'border-primary',
               )}
             >
@@ -241,7 +241,7 @@ function StudentUpload() {
                     <li key={label} aria-current={current === index ? 'step' : undefined}
                       className={cn('border-t-2 pt-2.5 transition-colors', index <= current
                         ? 'border-primary text-burgundy' : 'border-border text-muted-foreground')}>
-                      <span className="mr-2 hidden sm:inline">0{index + 1}</span>{label}
+                      <span className="editorial-numeric mr-2 hidden sm:inline">0{index + 1}</span>{label}
                     </li>
                   )
                 })}
@@ -309,55 +309,79 @@ function StudentUpload() {
                         select(e.dataTransfer.files)
                       }}
                       className={cn(
-                        'mt-5 flex flex-col items-center rounded-sm border border-dashed px-5 py-9 text-center transition-colors duration-200',
+                        'mt-5 rounded-sm border p-1.5 transition-colors duration-200',
                         drag
                           ? 'border-primary bg-primary/10'
-                          : 'border-border-strong bg-background hover:border-foreground/50',
+                          : 'border-border-strong bg-background hover:border-foreground/45',
                       )}
                     >
-                      {file ? (
-                        <>
-                          <FileText size={28} strokeWidth={1.6} className="text-primary" aria-hidden="true" />
-                          <p className="mt-3 max-w-full text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-                            {file.name}
-                          </p>
-                          <p className="mt-1 text-xs font-medium text-muted-foreground">
-                            {size(file.size)}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <Upload size={26} strokeWidth={1.6} className="text-burgundy" aria-hidden="true" />
-                          <p className="mt-3 text-sm font-semibold text-foreground">
-                            Kéo thả tệp PDF vào đây
-                          </p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Hoặc chọn một tệp từ thiết bị
-                          </p>
-                        </>
-                      )}
-
-                      <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                        <Button
-                          className="border border-border-strong bg-card text-foreground enabled:hover:bg-muted"
-                          disabled={busy}
-                          onClick={() => picker.current?.click()}
-                        >
-                          {file ? 'Đổi tệp' : 'Chọn tệp PDF'}
-                        </Button>
-                        {file && (
-                          <Button
-                            className="border border-transparent bg-transparent text-primary enabled:hover:bg-primary/10"
-                            disabled={busy}
-                            onClick={() => {
-                              setFile(undefined)
-                              setError('')
-                            }}
-                          >
-                            <X size={15} aria-hidden="true" />
-                            <span>Bỏ tệp</span>
-                          </Button>
+                      <div
+                        className={cn(
+                          'flex flex-col items-center rounded-[2px] border border-dashed px-4 py-8 text-center transition-colors duration-200 sm:px-6',
+                          drag ? 'border-primary/70' : 'border-border',
                         )}
+                      >
+                        {file ? (
+                          <div className="w-full max-w-md rounded-sm border border-border bg-card px-4 py-3.5 text-left">
+                            <div className="flex items-start gap-3">
+                              <span
+                                aria-hidden="true"
+                                className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-primary"
+                              >
+                                <FileText size={19} strokeWidth={1.65} />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold tracking-[0.06em] uppercase text-muted-foreground">
+                                    Bản thảo đã chọn
+                                  </span>
+                                  <span className="rounded-sm bg-status-success-soft px-2 py-0.5 text-[11px] font-semibold text-status-success">
+                                    Sẵn sàng tải lên
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+                                  {file.name}
+                                </p>
+                                <p className="editorial-numeric mt-0.5 text-xs font-medium text-muted-foreground">
+                                  {size(file.size)}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <Upload size={26} strokeWidth={1.6} className="text-burgundy" aria-hidden="true" />
+                            <p className="mt-3 text-sm font-semibold text-foreground">
+                              Kéo thả tệp PDF vào đây
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Hoặc chọn một tệp từ thiết bị
+                            </p>
+                          </>
+                        )}
+
+                        <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                          <Button
+                            className="border border-border-strong bg-card text-foreground enabled:hover:bg-muted"
+                            disabled={busy}
+                            onClick={() => picker.current?.click()}
+                          >
+                            {file ? 'Đổi tệp' : 'Chọn tệp PDF'}
+                          </Button>
+                          {file && (
+                            <Button
+                              className="border border-transparent bg-transparent text-primary enabled:hover:bg-primary/10"
+                              disabled={busy}
+                              onClick={() => {
+                                setFile(undefined)
+                                setError('')
+                              }}
+                            >
+                              <X size={15} aria-hidden="true" />
+                              <span>Bỏ tệp</span>
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -379,13 +403,13 @@ function StudentUpload() {
                         aria-describedby="title-hint"
                         className="mt-2"
                       />
-                      <p id="title-hint" className="mt-2 text-xs text-muted-foreground">Bắt buộc · {[...title.trim()].length} / 255 ký tự</p>
+                      <p id="title-hint" className="editorial-numeric mt-2 text-xs text-muted-foreground">Bắt buộc · {[...title.trim()].length} / 255 ký tự</p>
                     </div>
 
                     {busy && (
                       <div className="mt-5 space-y-2">
                         <div className="flex items-center justify-between text-xs font-medium text-foreground">
-                          <label htmlFor="upload-progress">Đang tải lên · {progress}%</label>
+                          <label htmlFor="upload-progress" className="editorial-numeric">Đang tải lên · {progress}%</label>
                         </div>
                         <progress
                           className="editorial-progress block w-full"
@@ -410,7 +434,7 @@ function StudentUpload() {
               </AnimatePresence>
 
               {error && (
-                <p role="alert" className="mt-4 border-l-2 border-primary bg-background p-3 text-sm font-medium text-primary">
+                <p role="alert" className="mt-4 rounded-sm border-l-2 border-status-danger bg-status-danger-soft p-3 text-sm font-medium text-status-danger">
                   {error}
                 </p>
               )}

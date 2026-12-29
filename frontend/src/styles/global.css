@@ -59,6 +59,11 @@
   --adc-voice-muted-soft: var(--adc-muted);
   --adc-voice-error: var(--adc-status-danger);
   --adc-voice-error-soft: var(--adc-status-danger-soft);
+
+  /* Paper Elevation (warm multi-layered academic depth, no neon or harsh black) */
+  --adc-shadow-surface: 0 1px 2px rgba(45, 22, 27, 0.06), 0 6px 16px -8px rgba(74, 24, 34, 0.11);
+  --adc-shadow-elevated: 0 2px 6px -1px rgba(45, 22, 27, 0.09), 0 12px 28px -12px rgba(96, 22, 36, 0.18);
+  --adc-shadow-hover: 0 4px 10px -2px rgba(45, 22, 27, 0.10), 0 14px 30px -12px rgba(96, 22, 36, 0.20);
 }
 
 .dark {
@@ -118,6 +123,11 @@
   --adc-voice-muted-soft: var(--adc-muted);
   --adc-voice-error: var(--adc-status-danger);
   --adc-voice-error-soft: var(--adc-status-danger-soft);
+
+  /* Paper Elevation (dark depth + subtle 1px top highlight to separate surfaces) */
+  --adc-shadow-surface: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 24px -12px rgba(0, 0, 0, 0.48);
+  --adc-shadow-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 4px 12px rgba(0, 0, 0, 0.42), 0 16px 34px -14px rgba(0, 0, 0, 0.60);
+  --adc-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 14px rgba(0, 0, 0, 0.45), 0 18px 36px -14px rgba(0, 0, 0, 0.64);
 }
 
 @theme inline {
@@ -126,6 +136,9 @@
   --color-secondary-foreground: var(--adc-fg);
   --color-destructive: var(--adc-primary);
   --shadow-dialog: 0 20px 64px rgb(0 0 0 / 24%);
+  --shadow-surface: var(--adc-shadow-surface);
+  --shadow-elevated: var(--adc-shadow-elevated);
+  --shadow-hover: var(--adc-shadow-hover);
   --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   --color-background: var(--adc-bg);
   --color-foreground: var(--adc-fg);

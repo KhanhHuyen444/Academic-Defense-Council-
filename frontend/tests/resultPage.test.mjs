@@ -208,13 +208,16 @@ test('Student result · Chrome', async t => {
     await m.getByText('Câu trả lời riêng của phiên A').waitFor()
     assert.equal(await m.getByText('Câu trả lời riêng của phiên B').count(), 0)
 
-    // 3) Invalid/arbitrary redirect values or missing `from` always fall back safely to /result
+    // 3) Invalid/arbitrary redirect values, uppercase fixture IDs, or missing `from` always fall back safely to /result
     for (const suffix of [
       '?example=rubric',
       '?example=rubric&from=https://evil.example',
       '?example=rubric&from=/lecturer',
+      '?example=rubric&from=' + id.toUpperCase(),
       '?sessionId=' + id + '&from=//evil.example',
       '?sessionId=' + id + '&from=' + id,
+      '?sessionId=' + id + '&from=' + id.toUpperCase(),
+      '?sessionId=' + id.toUpperCase(),
     ]) {
       await p.goto(url + suffix)
       const backLink = m.getByRole('link', { name: 'Về phiên luyện tập' })
