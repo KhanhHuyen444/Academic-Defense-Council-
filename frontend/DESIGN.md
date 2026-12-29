@@ -72,6 +72,15 @@ Chuẩn hóa 6 trạng thái tương tác giọng nói thời gian thực, mỗi
 | `muted` | `--adc-voice-muted` (`--adc-muted-fg`) | `--adc-voice-muted-soft` (`--adc-muted`) | Tĩnh, hiển thị rõ micro đang tắt tiếng |
 | `error` | `--adc-voice-error` (`--adc-status-danger`) | `--adc-voice-error-soft` | Tĩnh, thông báo lỗi micro/kết nối kèm hướng dẫn chuyển sang gõ chữ |
 
+### 2.4. Paper Elevation (Surface & Depth)
+Hệ thống đổ bóng giấy học thuật nhiều lớp, ấm và tiết chế (không neon glow hay bóng đen gắt), áp dụng mặc định cho `<Card>` (`shadow-surface`) và các khối trong Phòng phản biện:
+
+| Token CSS / Tailwind | Vai trò | Đặc tả Light / Dark |
+| :--- | :--- | :--- |
+| `--adc-shadow-surface` / `shadow-surface` | Bóng giấy nổi nhẹ mặc định (`<Card>`, ghế theo dõi, lượt cũ) | Light: 2 lớp ấm pha burgundy mảnh · Dark: bóng sâu + `inset 0 1px 0 rgba(255,255,255,0.05)` |
+| `--adc-shadow-elevated` / `shadow-elevated` | Tầng nổi rõ hơn cho khối đang active (ghế đang hỏi, câu hỏi hiện tại, khung soạn thảo) | Light: 2 lớp nổi rõ hơn một nhịp · Dark: bóng sâu hơn + `inset 0 1px 0 rgba(255,255,255,0.07)` |
+| `--adc-shadow-hover` / `shadow-hover` | Nâng nhẹ khi hover các thẻ tương tác | Light/Dark: tăng nhẹ độ sâu và viền sáng đỉnh |
+
 ## 3. Typography
 - **Font chính**: `Be Vietnam Pro` đóng gói cục bộ qua `@fontsource/be-vietnam-pro` (các weight `300`, `400`, `400-italic`, `500`, `600`, `700`, `800`), fallback `system-ui, -apple-system, sans-serif`.
 - **Phân cấp trang chủ sinh viên**:
