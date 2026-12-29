@@ -225,4 +225,62 @@ test('Student result · Chrome', async t => {
       assert.equal(await backLink.getAttribute('href'), '/result')
     }
   })
+  await t.test('Unified 2-tab Analysis Card preserves state across tabs, keyboard navigation, overview links, and Xem đầy đủ auto-expands transcript', async () => {
+    const tabContext = await browser.newContext({ reducedMotion: 'reduce' })
+    tabContext.setDefaultTimeout(15000)
+    t.after(() => tabContext.close())
+    const p = await tabContext.newPage()
+    const m = p.locator('main')
+
+    await p.goto(url + '?example=rubric')
+    const tabRubric = m.getByRole('tab', { name: 'Theo tiêu chí' })
+    const tabCouncil = m.getByRole('tab', { name: 'Góc nhìn hội đồng' })
+    await tabRubric.waitFor()
+
+    // 1) Default tab is "Theo tiêu chí"
+    assert.equal(await tabRubric.getAttribute('aria-selected'), 'true')
+    assert.equal(await tabCouncil.getAttribute('aria-selected'), 'false')
+    await m.locator('#analysis-panel-rubric').waitFor()
+
+    // 2) Clicking "Xem góc nhìn hội đồng" switches to Tab 2
+    await m.getByRole('button', { name: /Xem góc nhìn hội đồng/ }).click()
+    assert.equal(await tabCouncil.getAttribute('aria-selected'), 'true')
+    await m.locator('#analysis-panel-council').waitFor()
+
+    // Select 2nd expert (Phương pháp) and verify state persists across keyboard ArrowLeft -> ArrowRight
+    const methodExpertBtn = m.getByRole('button', { name: 'Chuyên gia phương pháp nghiên cứu' })
+    await methodExpertBtn.click()
+    assert.equal(await methodExpertBtn.getAttribute('aria-pressed'), 'true')
+
+    await tabCouncil.focus()
+    await tabCouncil.press('ArrowLeft')
+    assert.equal(await tabRubric.getAttribute('aria-selected'), 'true')
+    await tabRubric.press('ArrowRight')
+    assert.equal(await tabCouncil.getAttribute('aria-selected'), 'true')
+    assert.equal(await m.getByRole('button', { name: 'Chuyên gia phương pháp nghiên cứu' }).getAttribute('aria-pressed'), 'true')
+
+    // 3) Clicking "Xem minh chứng D4" in Overview switches back to Tab 1 and selects D4
+    await m.getByRole('button', { name: /Xem minh chứng D4/ }).click()
+    assert.equal(await tabRubric.getAttribute('aria-selected'), 'true')
+    await m.locator('#criterion-detail').getByText('Tiêu chí D4 · Phiên mẫu').waitFor()
+
+    // 4) Collapse turn 3 in transcript, then click "Xem đầy đủ" in Tab 1 -> auto-expands and focuses turn 3
+    const turn3 = m.locator('#transcript-turn-3')
+    const turn3Toggle = turn3.locator('button[aria-expanded]')
+    await turn3Toggle.click()
+    assert.equal(await turn3Toggle.getAttribute('aria-expanded'), 'false')
+    await m.locator('#criterion-detail').getByRole('button', { name: /Xem đầy đủ/ }).click()
+    assert.equal(await turn3Toggle.getAttribute('aria-expanded'), 'true')
+    assert.equal(await p.evaluate(() => globalThis.document.activeElement?.id), 'transcript-turn-3')
+
+    // 5) Collapse turn 2, switch to Tab 2 (Method expert -> turn 2), click "Xem đầy đủ" -> auto-expands turn 2
+    const turn2 = m.locator('#transcript-turn-2')
+    const turn2Toggle = turn2.locator('button[aria-expanded]')
+    await turn2Toggle.click()
+    assert.equal(await turn2Toggle.getAttribute('aria-expanded'), 'false')
+    await tabCouncil.click()
+    await m.locator('#analysis-panel-council').getByRole('button', { name: /Xem đầy đủ/ }).click()
+    assert.equal(await turn2Toggle.getAttribute('aria-expanded'), 'true')
+    assert.equal(await p.evaluate(() => globalThis.document.activeElement?.id), 'transcript-turn-2')
+  })
 })
