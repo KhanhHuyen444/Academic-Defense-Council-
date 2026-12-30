@@ -123,7 +123,7 @@ export function History({ turns, current }: { turns: DefenseTurn[]; current?: st
                 className="ml-auto w-fit max-w-[88%] rounded-sm border border-border border-r-2 border-r-burgundy/60 bg-muted/85 px-4 py-3 sm:px-5"
               >
                 <strong className="text-xs font-semibold text-burgundy">
-                  Sinh viên{t.input_mode === 'VOICE' && ' · Giọng nói'}
+                  Sinh viên
                 </strong>
                 <p className="editorial-prose mt-1 whitespace-pre-wrap text-sm leading-relaxed text-foreground sm:text-[15px]">
                   {t.student_answer}

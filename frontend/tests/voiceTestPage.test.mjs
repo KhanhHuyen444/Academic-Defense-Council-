@@ -156,7 +156,7 @@ test('VoiceTestPage · layout, 320px/390px mobile, Light/Dark mode, mic permissi
   assert.deepEqual(errors, [])
 })
 
-test('VoiceBar on /defense · vi-VN TTS and Mic mô phỏng cancels speech to prevent overlap', async t => {
+test('VoiceBar on /defense · D4.5 real vi-VN STT (interim, final, edit, stop, abort on turn/leave, anti-overlap, errors)', async t => {
   const page = await browser.newPage({ reducedMotion: 'reduce' })
   t.after(() => page.close())
   page.setDefaultTimeout(10000)
@@ -171,6 +171,9 @@ test('VoiceBar on /defense · vi-VN TTS and Mic mô phỏng cancels speech to pr
     globalThis.__speakCalls = []
     globalThis.__cancelCalls = 0
     globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+    globalThis.__sttInstances = []
+    globalThis.__sttStopCalls = 0
+    globalThis.__sttAbortCalls = 0
 
     Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
       configurable: true,
@@ -202,6 +205,30 @@ test('VoiceBar on /defense · vi-VN TTS and Mic mô phỏng cancels speech to pr
         removeEventListener: () => {},
       },
     })
+
+    globalThis.SpeechRecognition = class ControllableSpeechRecognition {
+      constructor() {
+        this.lang = ''
+        this.interimResults = false
+        this.continuous = false
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+        globalThis.__sttInstances.push(this)
+      }
+      start() {
+        this.onstart?.()
+      }
+      stop() {
+        globalThis.__sttStopCalls += 1
+        this.onend?.()
+      }
+      abort() {
+        globalThis.__sttAbortCalls += 1
+        this.onend?.()
+      }
+    }
   })
 
   await page.goto(base)
@@ -209,28 +236,139 @@ test('VoiceBar on /defense · vi-VN TTS and Mic mô phỏng cancels speech to pr
     const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
     const { thesis_id } = await api.uploadDocument({
       file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
-      title: 'DEMO VoiceBar',
+      title: 'DEMO VoiceBar STT',
     })
     return api.createSession({ thesis_id })
   })
 
   await page.goto(base + 'defense/' + session.session_id)
-  await page.locator('textarea').waitFor()
+  const textarea = page.locator('textarea')
+  await textarea.waitFor()
 
-  // Click "Nghe câu hỏi" -> speaks with vi-VN voice and shows speaking badge.
+  // 1. Click "Nghe câu hỏi" -> speaks with vi-VN voice and shows speaking badge.
   await page.getByRole('button', { name: 'Nghe câu hỏi', exact: true }).click()
-  const speakCalls = await page.evaluate(() => globalThis.__speakCalls)
-  assert.equal(speakCalls.length, 1)
-  assert.equal(speakCalls[0].lang, 'vi-VN')
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), 1)
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls[0].lang), 'vi-VN')
   assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'speaking')
 
-  // Click "Mic mô phỏng" -> automatically calls speechSynthesis.cancel() and inserts transcript.
+  // 2. Click Mic -> cancels TTS (anti-overlap), starts vi-VN STT, badge becomes listening.
   const cancelsBeforeMic = await page.evaluate(() => globalThis.__cancelCalls)
-  await page.getByRole('button', { name: 'Mic mô phỏng', exact: true }).click()
-  const cancelsAfterMic = await page.evaluate(() => globalThis.__cancelCalls)
-  assert.ok(cancelsAfterMic > cancelsBeforeMic, 'speechSynthesis.cancel() called when Mic clicked')
-  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'idle')
-  assert.match(await page.locator('textarea').inputValue(), /^\[Voice Mock\]/)
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  assert.ok((await page.evaluate(() => globalThis.__cancelCalls)) > cancelsBeforeMic)
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'listening')
+  const sttMeta = await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    return { lang: rec.lang, interimResults: rec.interimResults, continuous: rec.continuous }
+  })
+  assert.deepEqual(sttMeta, { lang: 'vi-VN', interimResults: true, continuous: true })
 
+  // 3. Emit interim transcript -> displays live preview without overwriting textarea yet; check 320px/390px + dark mode.
+  await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    rec.onresult?.({
+      resultIndex: 0,
+      results: { length: 1, 0: { isFinal: false, length: 1, 0: { transcript: 'Em xin trình bày' } } },
+    })
+  })
+  await page.locator('[data-voice-interim]').waitFor()
+  assert.match(await page.locator('[data-voice-interim]').innerText(), /Em xin trình bày/)
+  assert.equal(await textarea.inputValue(), '')
+
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Chuyển sang nền tối', exact: true }).click()
+    }
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      const overflow = await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth > globalThis.document.documentElement.clientWidth,
+      )
+      assert.equal(overflow, false, `VoiceBar interim overflow at ${theme} ${width}px`)
+    }
+  }
+
+  // 4. Emit final transcript -> populates textarea so student can edit before sending.
+  await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    rec.onresult?.({
+      resultIndex: 0,
+      results: { length: 1, 0: { isFinal: true, length: 1, 0: { transcript: 'Em xin trình bày mục tiêu nghiên cứu.' } } },
+    })
+  })
+  assert.equal(await textarea.inputValue(), 'Em xin trình bày mục tiêu nghiên cứu.')
+  await textarea.fill('Em xin trình bày mục tiêu nghiên cứu đã chỉnh sửa.')
+  assert.equal(await textarea.inputValue(), 'Em xin trình bày mục tiêu nghiên cứu đã chỉnh sửa.')
+
+  // 5. Click Mic again -> stops cleanly, clears interim, returns to idle (badge hidden).
+  const stopsBefore = await page.evaluate(() => globalThis.__sttStopCalls)
+  await page.getByRole('button', { name: 'Dừng ghi âm', exact: true }).click()
+  assert.ok((await page.evaluate(() => globalThis.__sttStopCalls)) > stopsBefore)
+  assert.equal(await page.locator('[data-voice-state]').count(), 0)
+  assert.equal(await page.locator('[data-voice-interim]').count(), 0)
+
+  // 6. Start STT then send answer (turn change) -> automatically aborts STT.
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'listening')
+  const abortsBeforeTurn = await page.evaluate(() => globalThis.__sttAbortCalls)
+  await page.getByRole('button', { name: 'Gửi câu trả lời', exact: true }).click()
+  await page.locator('ol > li').nth(1).waitFor()
+  assert.ok((await page.evaluate(() => globalThis.__sttAbortCalls)) > abortsBeforeTurn)
+
+  // 7. Emit not-allowed error -> shows clear Vietnamese alert and error badge.
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    rec.onerror?.({ error: 'not-allowed' })
+    rec.onend?.()
+  })
+  const sttAlert = page.getByRole('alert')
+  await sttAlert.waitFor()
+  assert.match(await sttAlert.innerText(), /chưa được cấp quyền sử dụng micro/i)
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'error')
+
+  // 8. Start STT then leave page -> automatically aborts STT on unmount.
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  const abortsBeforeLeave = await page.evaluate(() => globalThis.__sttAbortCalls)
+  await page.getByRole('link', { name: 'Trang chủ', exact: true }).click()
+  await page.waitForURL(base)
+  await page.getByRole('heading', { level: 1, name: /Vững vàng bảo vệ luận văn/ }).waitFor()
+  assert.ok((await page.evaluate(() => globalThis.__sttAbortCalls)) > abortsBeforeLeave)
+
+  assert.deepEqual(errors, [])
+})
+
+test('VoiceBar on /defense · unsupported STT browser shows clear Vietnamese notice without fake text', async t => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(10000)
+
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, 'SpeechRecognition', { configurable: true, value: undefined })
+    Object.defineProperty(globalThis, 'webkitSpeechRecognition', { configurable: true, value: undefined })
+  })
+
+  await page.goto(base)
+  const session = await page.evaluate(async () => {
+    const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
+    const { thesis_id } = await api.uploadDocument({
+      file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
+      title: 'DEMO No STT',
+    })
+    return api.createSession({ thesis_id })
+  })
+
+  await page.goto(base + 'defense/' + session.session_id)
+  const textarea = page.locator('textarea')
+  await textarea.waitFor()
+
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  await page.getByText(/chưa hỗ trợ nhận diện giọng nói tiếng Việt/i).waitFor()
+  assert.equal(await textarea.inputValue(), '')
   assert.deepEqual(errors, [])
 })

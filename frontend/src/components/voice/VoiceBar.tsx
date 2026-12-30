@@ -1,5 +1,5 @@
 import { Mic, Square, Volume2 } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   NO_VI_VOICE_MESSAGE,
   UNSUPPORTED_TTS_MESSAGE,
@@ -8,6 +8,11 @@ import {
   subscribeVietnameseVoice,
   type VoiceState,
 } from './speechVi'
+import {
+  UNSUPPORTED_STT_MESSAGE,
+  createWebSpeechRecognizer,
+  type SpeechRecognizerAdapter,
+} from './sttVi'
 import { VoiceStateBadge } from './VoiceStateBadge'
 
 export interface VoiceBarProps {
@@ -16,10 +21,14 @@ export interface VoiceBarProps {
   onTranscriptReady: (text: string) => void
 }
 
+interface BarNotice {
+  tone: 'warning' | 'danger'
+  text: string
+}
+
 /**
- * Thanh điều khiển giọng nói trong phòng phản biện.
- * Giữ nguyên VoiceBarProps và mic mô phỏng, bổ sung phát câu hỏi tiếng Việt (vi-VN nghiêm ngặt)
- * cùng badge trạng thái giọng nói đơn nhất theo Design System D4.2.1.
+ * Thanh điều khiển giọng nói trong phòng phản biện (Chế độ 1: STT vi-VN → bản nháp chỉnh sửa trước khi gửi).
+ * Giữ nguyên VoiceBarProps, chống chồng tiếng 2 chiều giữa Mic (STT) và Loa (TTS vi-VN nghiêm ngặt).
  */
 export const VoiceBar: React.FC<VoiceBarProps> = ({
   disabled = false,
@@ -27,16 +36,33 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   onTranscriptReady,
 }) => {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
-  const [ttsNotice, setTtsNotice] = useState<string | null>(null)
+  const [interimText, setInterimText] = useState('')
+  const [notice, setNotice] = useState<BarNotice | null>(null)
   const [hasViVoice, setHasViVoice] = useState(false)
   const [ttsSupported, setTtsSupported] = useState(false)
+
+  const recognizerRef = useRef<SpeechRecognizerAdapter | null>(null)
+  const onTranscriptReadyRef = useRef(onTranscriptReady)
+
+  useEffect(() => {
+    onTranscriptReadyRef.current = onTranscriptReady
+  }, [onTranscriptReady])
+
+  const getRecognizer = () => {
+    if (!recognizerRef.current) {
+      recognizerRef.current = createWebSpeechRecognizer('vi-VN')
+    }
+    return recognizerRef.current
+  }
+
   const resetKey = `${latestAiText ?? ''}::${disabled ? '1' : '0'}`
   const [prevResetKey, setPrevResetKey] = useState(resetKey)
 
   if (prevResetKey !== resetKey) {
     setPrevResetKey(resetKey)
-    if (voiceState === 'speaking') setVoiceState('idle')
-    if (ttsNotice !== null) setTtsNotice(null)
+    if (voiceState !== 'idle') setVoiceState('idle')
+    if (interimText !== '') setInterimText('')
+    if (notice !== null) setNotice(null)
   }
 
   useEffect(() => {
@@ -48,29 +74,82 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
   useEffect(() => {
     const stopAll = () => {
+      recognizerRef.current?.abort()
       cancelSpeech()
     }
     window.addEventListener('pagehide', stopAll)
     return () => {
       window.removeEventListener('pagehide', stopAll)
-      cancelSpeech()
+      stopAll()
     }
   }, [])
 
   useEffect(() => {
+    recognizerRef.current?.abort()
     cancelSpeech()
   }, [resetKey])
 
-  const handleMockSpeak = () => {
-    // Chống chồng tiếng: dừng phát câu hỏi ngay khi bắt đầu nhập bằng mic.
+  const handleToggleMic = () => {
+    if (disabled) return
+
+    const recognizer = getRecognizer()
+
+    if (voiceState === 'listening') {
+      recognizer.stop()
+      setInterimText('')
+      setVoiceState('idle')
+      return
+    }
+
+    // Chống chồng tiếng 2 chiều: dừng phát TTS ngay khi bắt đầu thu giọng nói.
     cancelSpeech()
-    setVoiceState('idle')
-    setTtsNotice(null)
-    onTranscriptReady('[Voice Mock] Em xin trình bày về mục tiêu và phương pháp của đề tài.')
+    setInterimText('')
+    setNotice(null)
+
+    if (!recognizer.isSupported()) {
+      setVoiceState('idle')
+      setNotice({ tone: 'warning', text: UNSUPPORTED_STT_MESSAGE })
+      return
+    }
+
+    let failed = false
+    let ended = false
+    const started = recognizer.start({
+      onStart: () => {
+        setVoiceState('listening')
+      },
+      onInterim: text => {
+        setInterimText(text)
+      },
+      onFinal: finalText => {
+        setInterimText('')
+        onTranscriptReadyRef.current(finalText)
+      },
+      onError: (code, message) => {
+        failed = true
+        setInterimText('')
+        if (code === 'unsupported') {
+          setVoiceState('idle')
+          setNotice({ tone: 'warning', text: message })
+          return
+        }
+        setVoiceState('error')
+        setNotice({ tone: 'danger', text: message })
+      },
+      onEnd: () => {
+        ended = true
+        setInterimText('')
+        setVoiceState(prev => (prev === 'listening' ? 'idle' : prev))
+      },
+    })
+
+    if (started && !failed && !ended) {
+      setVoiceState('listening')
+    }
   }
 
   const handleToggleReadQuestion = () => {
-    if (!latestAiText?.trim()) return
+    if (disabled || !latestAiText?.trim()) return
 
     if (voiceState === 'speaking') {
       cancelSpeech()
@@ -78,7 +157,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return
     }
 
-    setTtsNotice(null)
+    // Chống chồng tiếng 2 chiều: dừng STT nếu đang nghe trước khi phát câu hỏi.
+    if (voiceState === 'listening') {
+      recognizerRef.current?.stop()
+      setInterimText('')
+    }
+
+    setNotice(null)
     let failed = false
     let ended = false
     const result = speakVietnamese(latestAiText, {
@@ -90,19 +175,23 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       onError: message => {
         failed = true
         setVoiceState('error')
-        setTtsNotice(message)
+        setNotice({ tone: 'danger', text: message })
       },
     })
 
     if (!result.ok) {
       setVoiceState('idle')
-      setTtsNotice(result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE)
+      setNotice({
+        tone: 'warning',
+        text: result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE,
+      })
     } else if (!failed && !ended) {
       setVoiceState('speaking')
     }
   }
 
   const showQuestionReader = Boolean(latestAiText?.trim())
+  const isListening = voiceState === 'listening'
   const isSpeaking = voiceState === 'speaking'
 
   return (
@@ -110,12 +199,25 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={handleMockSpeak}
-        aria-label="Mic mô phỏng"
-        title={latestAiText ? 'Mic mô phỏng · Thêm lời nói mẫu vào bản nháp' : 'Mic mô phỏng'}
-        className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-card text-burgundy transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+        onClick={handleToggleMic}
+        aria-label={isListening ? 'Dừng ghi âm' : 'Nhập bằng giọng nói'}
+        aria-pressed={isListening}
+        title={
+          isListening
+            ? 'Dừng nhận diện giọng nói'
+            : 'Nói tiếng Việt (vi-VN) để chuyển thành văn bản trước khi gửi'
+        }
+        className={
+          isListening
+            ? 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground transition-colors enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
+            : 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-card text-burgundy transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50'
+        }
       >
-        <Mic aria-hidden="true" size={19} strokeWidth={1.8} />
+        {isListening ? (
+          <Square aria-hidden="true" size={16} strokeWidth={2} />
+        ) : (
+          <Mic aria-hidden="true" size={19} strokeWidth={1.8} />
+        )}
       </button>
 
       {showQuestionReader && (
@@ -144,16 +246,30 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         </button>
       )}
 
-      {(voiceState !== 'idle' || showQuestionReader) && (
+      {voiceState !== 'idle' && (
         <VoiceStateBadge state={voiceState} />
       )}
 
-      {ttsNotice && (
+      {isListening && interimText && (
         <p
-          role="status"
-          className="w-full rounded-sm border-l-2 border-status-warning bg-status-warning-soft px-3 py-1.5 text-xs leading-relaxed text-status-warning"
+          aria-live="polite"
+          data-voice-interim
+          className="w-full rounded-sm border-l-2 border-primary/60 bg-muted/45 px-3 py-1.5 text-xs italic leading-relaxed text-muted-foreground"
         >
-          {ttsNotice}
+          Đang nghe: “{interimText}”
+        </p>
+      )}
+
+      {notice && (
+        <p
+          role={notice.tone === 'danger' ? 'alert' : 'status'}
+          className={
+            notice.tone === 'danger'
+              ? 'w-full rounded-sm border-l-2 border-status-danger bg-status-danger-soft px-3 py-1.5 text-xs font-medium leading-relaxed text-status-danger'
+              : 'w-full rounded-sm border-l-2 border-status-warning bg-status-warning-soft px-3 py-1.5 text-xs leading-relaxed text-status-warning'
+          }
+        >
+          {notice.text}
         </p>
       )}
     </div>
