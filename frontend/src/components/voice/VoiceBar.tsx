@@ -19,6 +19,9 @@ export interface VoiceBarProps {
   disabled?: boolean
   latestAiText?: string
   onTranscriptReady: (text: string) => void
+  autoRead?: boolean
+  autoReadTriggerKey?: string
+  interruptSignal?: number
 }
 
 interface BarNotice {
@@ -27,13 +30,17 @@ interface BarNotice {
 }
 
 /**
- * Thanh điều khiển giọng nói trong phòng phản biện (Chế độ 1: STT vi-VN → bản nháp chỉnh sửa trước khi gửi).
- * Giữ nguyên VoiceBarProps, chống chồng tiếng 2 chiều giữa Mic (STT) và Loa (TTS vi-VN nghiêm ngặt).
+ * Thanh điều khiển giọng nói trong phòng phản biện:
+ * - Chế độ 1: STT vi-VN → bản nháp chỉnh sửa trước khi gửi.
+ * - Hỗ trợ Auto-read TTS vi-VN nghiêm ngặt và Ngắt lời tự nhiên (Barge-in) khi sinh viên gõ phím hoặc bấm Mic.
  */
 export const VoiceBar: React.FC<VoiceBarProps> = ({
   disabled = false,
   latestAiText,
   onTranscriptReady,
+  autoRead = false,
+  autoReadTriggerKey,
+  interruptSignal = 0,
 }) => {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [interimText, setInterimText] = useState('')
@@ -43,6 +50,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
   const recognizerRef = useRef<SpeechRecognizerAdapter | null>(null)
   const onTranscriptReadyRef = useRef(onTranscriptReady)
+  const voiceStateRef = useRef<VoiceState>('idle')
+  const lastAutoReadKeyRef = useRef<string | null>(null)
+  const prevInterruptRef = useRef(interruptSignal)
 
   useEffect(() => {
     onTranscriptReadyRef.current = onTranscriptReady
@@ -57,12 +67,27 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
   const resetKey = `${latestAiText ?? ''}::${disabled ? '1' : '0'}`
   const [prevResetKey, setPrevResetKey] = useState(resetKey)
-
   if (prevResetKey !== resetKey) {
     setPrevResetKey(resetKey)
     if (voiceState !== 'idle') setVoiceState('idle')
     if (interimText !== '') setInterimText('')
     if (notice !== null) setNotice(null)
+  }
+
+  const [prevAutoRead, setPrevAutoRead] = useState(autoRead)
+  if (prevAutoRead !== autoRead) {
+    setPrevAutoRead(autoRead)
+    if (!autoRead && voiceState === 'speaking') {
+      setVoiceState('idle')
+    }
+  }
+
+  const [prevInterruptState, setPrevInterruptState] = useState(interruptSignal)
+  if (prevInterruptState !== interruptSignal) {
+    setPrevInterruptState(interruptSignal)
+    if (voiceState === 'speaking') {
+      setVoiceState('idle')
+    }
   }
 
   useEffect(() => {
@@ -89,6 +114,76 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     cancelSpeech()
   }, [resetKey])
 
+  // Barge-in khi sinh viên bắt đầu gõ phím / chỉnh sửa câu trả lời (chạy trước khi đồng bộ voiceStateRef).
+  useEffect(() => {
+    if (prevInterruptRef.current !== interruptSignal) {
+      prevInterruptRef.current = interruptSignal
+      if (voiceStateRef.current === 'speaking') {
+        cancelSpeech()
+        voiceStateRef.current = 'idle'
+      }
+    }
+  }, [interruptSignal])
+
+  // Tự động đọc câu hỏi mới khi công tắc "Tự đọc" đang bật.
+  const effectiveAutoReadKey = autoReadTriggerKey ?? latestAiText ?? ''
+  useEffect(() => {
+    if (!autoRead) {
+      lastAutoReadKeyRef.current = null
+      if (voiceStateRef.current === 'speaking') {
+        cancelSpeech()
+        voiceStateRef.current = 'idle'
+      }
+      return
+    }
+
+    if (disabled || !latestAiText?.trim()) return
+    if (lastAutoReadKeyRef.current === effectiveAutoReadKey) return
+    if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'speaking') return
+
+    lastAutoReadKeyRef.current = effectiveAutoReadKey
+    let failed = false
+    let ended = false
+    const result = speakVietnamese(latestAiText, {
+      onStart: () => {
+        voiceStateRef.current = 'speaking'
+        setVoiceState('speaking')
+      },
+      onEnd: () => {
+        ended = true
+        voiceStateRef.current = 'idle'
+        setVoiceState('idle')
+      },
+      onError: message => {
+        failed = true
+        voiceStateRef.current = 'error'
+        setVoiceState('error')
+        setNotice({ tone: 'danger', text: message })
+      },
+    })
+
+    if (!result.ok) {
+      const warningText =
+        result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE
+      queueMicrotask(() => {
+        setVoiceState('idle')
+        setNotice({ tone: 'warning', text: warningText })
+      })
+    } else if (!failed && !ended) {
+      queueMicrotask(() => {
+        if (!failed && !ended) {
+          voiceStateRef.current = 'speaking'
+          setVoiceState('speaking')
+        }
+      })
+    }
+  }, [autoRead, effectiveAutoReadKey, disabled, latestAiText])
+
+  // Đồng bộ voiceStateRef sau cùng để các effect barge-in/autoRead luôn thấy trạng thái trước đó.
+  useEffect(() => {
+    voiceStateRef.current = voiceState
+  }, [voiceState])
+
   const handleToggleMic = () => {
     if (disabled) return
 
@@ -101,7 +196,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return
     }
 
-    // Chống chồng tiếng 2 chiều: dừng phát TTS ngay khi bắt đầu thu giọng nói.
+    // Chống chồng tiếng 2 chiều (Barge-in): dừng phát TTS ngay khi bấm Mic.
     cancelSpeech()
     setInterimText('')
     setNotice(null)
@@ -157,9 +252,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return
     }
 
-    // Chống chồng tiếng 2 chiều: dừng STT nếu đang nghe trước khi phát câu hỏi.
+    // Chống chồng tiếng 2 chiều: abort() STT đang nghe để tránh onError/onFinal trễ ghi đè trạng thái speaking.
     if (voiceState === 'listening') {
-      recognizerRef.current?.stop()
+      recognizerRef.current?.abort()
       setInterimText('')
     }
 
@@ -193,6 +288,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   const showQuestionReader = Boolean(latestAiText?.trim())
   const isListening = voiceState === 'listening'
   const isSpeaking = voiceState === 'speaking'
+  const readButtonLabel = isSpeaking ? 'Dừng phát' : autoRead ? 'Nghe lại' : 'Nghe câu hỏi'
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +321,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           type="button"
           disabled={disabled}
           onClick={handleToggleReadQuestion}
-          aria-label={isSpeaking ? 'Dừng đọc câu hỏi' : 'Nghe câu hỏi'}
+          aria-label={isSpeaking ? 'Dừng đọc câu hỏi' : readButtonLabel}
           title={
             !ttsSupported
               ? UNSUPPORTED_TTS_MESSAGE
@@ -242,7 +338,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           ) : (
             <Volume2 aria-hidden="true" size={16} strokeWidth={1.8} />
           )}
-          <span className="hidden sm:inline">{isSpeaking ? 'Dừng phát' : 'Nghe câu hỏi'}</span>
+          <span className="hidden sm:inline">{readButtonLabel}</span>
         </button>
       )}
 
