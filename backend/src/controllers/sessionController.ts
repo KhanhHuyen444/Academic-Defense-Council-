@@ -26,6 +26,7 @@ function handle(status: 200 | 201, run: (req: SessionRequest) => Promise<unknown
 export function createSessionController(service = createSessionService()) {
   return {
     createSession: handle(201, req => service.create(req.body, req.user)),
+    listSessions: handle(200, req => service.list(req.user)),
     submitTurn: handle(200, req => service.submit(req.params.sessionId, req.body, req.user)),
     getSession: handle(200, req => service.get(req.params.sessionId, req.user)),
     endSession: handle(200, req => service.end(req.params.sessionId, req.body, req.user)),

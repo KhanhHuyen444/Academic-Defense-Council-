@@ -10,7 +10,7 @@ import {
 import type { DomainContextDto } from '../dto/documentDto.js';
 import { prisma } from '../lib/prisma.js';
 import type { AuthUser } from '../middleware/authMiddleware.js';
-import { mapCreateSession, mapEndSession, mapGetSession, mapSubmitTurn } from '../mappers/sessionMapper.js';
+import { mapCreateSession, mapEndSession, mapGetSession, mapListSessions, mapSubmitTurn } from '../mappers/sessionMapper.js';
 import { createOpeningProvider, resolveQuestionProvider } from '../providers/providerResolver.js';
 import { requestQuestion, type Question } from '../providers/questionProvider.js';
 import type { ProviderProvenance, SessionEnvelope } from '../types/session.js';
@@ -446,5 +446,27 @@ export function createSessionService({
     });
   }
 
-  return { create, submit, get, end };
+  async function list(user?: AuthUser) {
+    const actor = identity(user);
+    return read(async tx => {
+      await student(tx, actor, false);
+      const rows = await tx.defenseSession.findMany({
+        where: { userId: actor.id, document: { userId: actor.id } },
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          thesisId: true,
+          condition: true,
+          status: true,
+          startedAt: true,
+          endedAt: true,
+          document: { select: { title: true } },
+          _count: { select: { turns: true } },
+        },
+      });
+      return mapListSessions(rows);
+    });
+  }
+
+  return { create, submit, get, end, list };
 }

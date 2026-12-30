@@ -46,18 +46,21 @@ const sessionJson: RequestHandler = (req, res, next) => {
   });
 };
 
+const noConditionalGet: RequestHandler = (req, _res, next) => {
+  delete req.headers['if-none-match'];
+  delete req.headers['if-modified-since'];
+  next();
+};
+
 export function createSessionRouter({ service }: SessionOptions = {}) {
   const router = Router();
   const controller = createSessionController(service);
   router.use(documentAuth, requireRole('STUDENT'));
+  router.get('/', noConditionalGet, controller.listSessions);
   router.post('/', sessionJson, controller.createSession);
   router.post('/:sessionId/turns', sessionJson, controller.submitTurn);
   router.post('/:sessionId/end', sessionJson, controller.endSession);
-  router.get('/:sessionId', (req, _res, next) => {
-    delete req.headers['if-none-match'];
-    delete req.headers['if-modified-since'];
-    next();
-  }, controller.getSession);
+  router.get('/:sessionId', noConditionalGet, controller.getSession);
   router.use(sessionErrorMiddleware);
   return router;
 }

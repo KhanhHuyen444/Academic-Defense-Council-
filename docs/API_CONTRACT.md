@@ -657,3 +657,28 @@ Chỉ trả hai chuỗi error.code và error.message. Bảng dưới chỉ áp d
 - GET chưa phân trang. Kiểm tra hiệu năng transcript dài và cơ chế chống ghi trùng bền vững trước pilot. Giới hạn parser, demo identity và duplicate provider calls nêu ở trên vẫn áp dụng.
 - AI Integration cần chốt tiêu chí READY và ingestion, handoff và khôi phục Python SharedState, kiểm tra ID theo §4.3–4.4, chuyển content thành snippet kèm nguồn chunk và trang, terminal payload khi should_end_session, lưu answer_assessment và xử lý nhiều lần gọi. Không dựng evidence, citation, đánh giá hoặc TechnicalLog giả. Chỉ log lần gọi LLM thực tế. Assessment và HITL theo §4.5–5 thuộc giai đoạn riêng.
 - Trước pilot, nhóm nghiên cứu phải duyệt định nghĩa B–C, phân bổ và đơn vị phân tích, số phiên và lượt, thời gian, tiêu chí kết thúc, thất bại không phục hồi, xử lý gián đoạn và loại dữ liệu, CHAT/VOICE, nhận dạng, bảo mật, lưu trữ và ẩn danh. Rà soát nhu cầu thời điểm trả lời, phiên bản model, prompt, retrieval, logging, chấm độc lập, nhiều người chấm, giới hạn unique (sessionId, scorerType) và hitl_reviews chưa có trong Prisma. Giữ nguyên Rubric. Kiểm thử MOCK không phải bằng chứng đánh giá giả thuyết B–C.
+
+### 7.11. GET /api/sessions — List
+
+Yêu cầu xác thực và vai trò `STUDENT` theo cùng middleware của §7.1. Không có request body; chỉ truy vấn các phiên thuộc `userId` từ phiên xác thực (kèm ownership tài liệu), sắp xếp theo `started_at DESC` (tie-breaker `id DESC`). Dùng `Cache-Control: no-store`.
+
+Trả `200 OK` với object `{ "sessions": [...] }`. Mỗi phần tử gồm đầy đủ trường của `SessionSummary` cộng thêm `thesis_title` (string từ `documents.title`) và `turn_count` (số nguyên không âm từ đếm lượt `defense_turns`). Không trả `turns`/transcript, `sharedState`, `technical_logs`, `assessments`, `user_id` hoặc bất kỳ trường nội bộ nào.
+
+```json
+{
+  "sessions": [
+    {
+      "session_id": "10000000-0000-4000-8000-000000000001",
+      "thesis_id": "20000000-0000-4000-8000-000000000001",
+      "condition": "C",
+      "status": "ACTIVE",
+      "started_at": "2026-12-26T08:00:00.000Z",
+      "ended_at": null,
+      "thesis_title": "Hệ thống hỗ trợ bảo vệ khóa luận",
+      "turn_count": 2
+    }
+  ]
+}
+```
+
+Khi sinh viên chưa có phiên nào, trả `200 OK` với `{ "sessions": [] }`. Các lỗi xác thực, phân quyền và lỗi hệ thống tuân theo §7.9 (`401 INVALID_USER`, `403 NOT_AUTHORIZED`, `500 INTERNAL_ERROR`, `503 SERVICE_UNAVAILABLE`).
