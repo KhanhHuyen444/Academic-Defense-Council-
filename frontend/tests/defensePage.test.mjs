@@ -41,6 +41,22 @@ async function open(t) {
   await p.addInitScript(()=>{
     globalThis.calls={}
     globalThis.addEventListener('unhandledrejection',()=>globalThis.console.error('unhandled'))
+    globalThis.SpeechRecognition = class MockDefenseSpeechRecognition {
+      constructor(){ this.lang=''; this.interimResults=false; this.continuous=false; this.onstart=null; this.onresult=null; this.onerror=null; this.onend=null }
+      start(){
+        this.onstart?.()
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: '[Voice Mock] Em xin trình bày về mục tiêu và phương pháp của đề tài.' } },
+          },
+        })
+        this.onend?.()
+      }
+      stop(){ this.onend?.() }
+      abort(){ this.onend?.() }
+    }
   })
   await p.goto(base)
   return p
@@ -49,7 +65,7 @@ async function open(t) {
 const send=p=>button(p,'Gửi câu trả lời')
 const end=p=>button(p,'Kết thúc phiên phản biện')
 const confirmEnd=p=>button(p,'Xác nhận kết thúc')
-const mic=p=>button(p,'Mic mô phỏng')
+const mic=p=>button(p,'Nhập bằng giọng nói')
 const box=p=>p.locator('textarea')
 const twice=b=>b.evaluate(el=>{el.click();el.click()})
 const turns=p=>p.locator('ol > li')
@@ -307,7 +323,7 @@ test('Result links a completed session to its transcript and a separate DEMO exa
   await p.waitForURL(base+'result?sessionId='+id)
   for (const path of [null, 'result']) {
     if (path) await p.goto(base+path)
-    await p.getByText(/Chưa có đánh giá cho phiên này/).waitFor()
+    await p.getByRole('heading', { name: 'Chưa có đánh giá cho phiên này' }).waitFor()
     assert.equal(await p.locator('dl dt, #rubric, #council-title').count(),0)
     await p.getByText('DEMO',{exact:true}).waitFor()
     assert.deepEqual(await p.locator('ol li > p:nth-child(2)').allTextContents(),questions)
@@ -319,7 +335,7 @@ test('Result links a completed session to its transcript and a separate DEMO exa
   await p.reload()
   await p.getByText('Trả lời thử nghiệm',{exact:true}).waitFor()
   await p.getByRole('link',{name:/Xem ví dụ chấm điểm/}).click()
-  await p.waitForURL(base+'result?example=rubric')
+  await p.waitForURL(url => url.pathname === '/result' && url.searchParams.get('example') === 'rubric')
   await p.getByText('3/4',{exact:true}).waitFor()
   assert.equal(await p.getByText('Trả lời thử nghiệm',{exact:true}).count(),0)
   assert.equal(await p.locator('dl dt').count(),5)
