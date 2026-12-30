@@ -12,6 +12,10 @@ export type SessionRow = Pick<DefenseSession,
 export interface SessionSnapshot extends SessionRow {
   turns: readonly DefenseTurn[];
 }
+export interface SessionListRow extends SessionRow {
+  document: { title: string };
+  _count: { turns: number };
+}
 
 export interface MockProviderProvenance {
   mode: 'MOCK';

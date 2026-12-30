@@ -1,7 +1,7 @@
 import { ExperimentCondition, SessionStatus, type DefenseTurn as TurnRow } from '@prisma/client';
 import type { CreateSessionResponse, DefenseTurn, EndSessionResponse, EvidenceChunk,
-  GetSessionResponse, SessionSummary, SubmitTurnResponse } from '../dto/sessionDto.js';
-import { agents, strategies, type SessionRow, type SessionSnapshot } from '../types/session.js';
+  GetSessionResponse, ListSessionsResponse, SessionSummary, SubmitTurnResponse } from '../dto/sessionDto.js';
+import { agents, strategies, type SessionListRow, type SessionRow, type SessionSnapshot } from '../types/session.js';
 import { SessionMetadataError } from '../types/sessionError.js';
 import { isAnswer, isInputMode, isRecord } from '../utils/sessionValidation.js';
 import { isValidUuid } from '../utils/validation.js';
@@ -97,4 +97,26 @@ export function mapEndSession(row: SessionRow): EndSessionResponse {
   const result = summary(row);
   requireData(result.status === 'COMPLETED');
   return result;
+}
+
+export function mapListSessions(rows: readonly SessionListRow[]): ListSessionsResponse {
+  requireData(Array.isArray(rows));
+  return {
+    sessions: rows.map(row => {
+      const base = summary(row);
+      requireData(
+        row.document &&
+          typeof row.document.title === 'string' &&
+          row._count &&
+          typeof row._count.turns === 'number' &&
+          Number.isSafeInteger(row._count.turns) &&
+          row._count.turns >= 0,
+      );
+      return {
+        ...base,
+        thesis_title: row.document.title,
+        turn_count: row._count.turns,
+      };
+    }),
+  };
 }

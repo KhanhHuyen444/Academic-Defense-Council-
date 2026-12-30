@@ -49,3 +49,11 @@ export interface GetSessionResponse extends SessionSummary {
   turns: DefenseTurn[];
 }
 export type EndSessionResponse = SessionSummary;
+
+export interface SessionListItem extends SessionSummary {
+  thesis_title: string;
+  turn_count: number;
+}
+export interface ListSessionsResponse {
+  sessions: SessionListItem[];
+}
