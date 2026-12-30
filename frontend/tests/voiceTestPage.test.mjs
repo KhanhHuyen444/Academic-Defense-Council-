@@ -372,3 +372,159 @@ test('VoiceBar on /defense · unsupported STT browser shows clear Vietnamese not
   assert.equal(await textarea.inputValue(), '')
   assert.deepEqual(errors, [])
 })
+
+test('DefensePage · D4.6 Auto-read vi-VN toggle, Barge-in on typing, STT abort on speaker click, and missing vi-VN warning', async t => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(10000)
+
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.addInitScript(() => {
+    globalThis.__speakCalls = []
+    globalThis.__cancelCalls = 0
+    globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+    globalThis.__sttInstances = []
+    globalThis.__sttAbortCalls = 0
+
+    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: class MockSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text
+          this.lang = ''
+          this.voice = null
+          this.rate = 1
+          this.onstart = null
+          this.onend = null
+          this.onerror = null
+        }
+      },
+    })
+
+    Object.defineProperty(globalThis, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => globalThis.__mockVoices,
+        speak: utterance => {
+          globalThis.__speakCalls.push({ text: utterance.text, lang: utterance.lang })
+          utterance.onstart?.()
+        },
+        cancel: () => {
+          globalThis.__cancelCalls += 1
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    })
+
+    globalThis.SpeechRecognition = class ControllableSpeechRecognition {
+      constructor() {
+        this.lang = ''
+        this.interimResults = false
+        this.continuous = false
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+        globalThis.__sttInstances.push(this)
+      }
+      start() {
+        this.onstart?.()
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {
+        globalThis.__sttAbortCalls += 1
+        this.onend?.()
+      }
+    }
+  })
+
+  await page.goto(base)
+  const session = await page.evaluate(async () => {
+    const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
+    const { thesis_id } = await api.uploadDocument({
+      file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
+      title: 'DEMO D4.6 Auto-read',
+    })
+    return api.createSession({ thesis_id })
+  })
+
+  await page.goto(base + 'defense/' + session.session_id)
+  const textarea = page.locator('textarea#answer')
+  await textarea.waitFor()
+
+  // 1. "Tự đọc" defaults to aria-pressed="false" and never speaks automatically.
+  const autoReadBtn = page.getByRole('button', { name: 'Tự đọc', exact: true })
+  assert.equal(await autoReadBtn.getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), 0)
+
+  // Check mobile 320px/390px + Light/Dark Mode zero horizontal overflow with Header toggle.
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Chuyển sang nền tối', exact: true }).click()
+    }
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      const overflow = await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth > globalThis.document.documentElement.clientWidth,
+      )
+      assert.equal(overflow, false, `DefensePage D4.6 overflow at ${theme} ${width}px`)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 844 })
+
+  // 2. Turn "Tự đọc" ON -> immediately reads turn 1 with vi-VN voice.
+  await autoReadBtn.click()
+  assert.equal(await autoReadBtn.getAttribute('aria-pressed'), 'true')
+  await page.locator('[data-voice-state="speaking"]').waitFor()
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), 1)
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls[0].lang), 'vi-VN')
+
+  // 3. Barge-in on typing: typing in textarea immediately cancels speech and exits speaking state.
+  const cancelsBeforeType = await page.evaluate(() => globalThis.__cancelCalls)
+  await textarea.fill('Em xin trả lời câu hỏi đầu tiên.')
+  const cancelsAfterType = await page.evaluate(() => globalThis.__cancelCalls)
+  assert.ok(cancelsAfterType > cancelsBeforeType, 'Barge-in typing must call speechSynthesis.cancel()')
+  assert.equal(await page.locator('[data-voice-state]').count(), 0)
+  // With autoRead ON and idle, the speaker button label is "Nghe lại".
+  await page.getByRole('button', { name: 'Nghe lại', exact: true }).waitFor()
+
+  // 4. Submit turn -> moves to turn 2 and auto-reads turn 2 automatically!
+  await page.getByRole('button', { name: 'Gửi câu trả lời', exact: true }).click()
+  await page.locator('ol > li').nth(1).waitFor()
+  await page.locator('[data-voice-state="speaking"]').waitFor()
+  const speakAfterTurn2 = await page.evaluate(() => globalThis.__speakCalls)
+  assert.equal(speakAfterTurn2.length, 2, 'Auto-read must speak turn 2 automatically')
+  assert.equal(speakAfterTurn2[1].lang, 'vi-VN')
+
+  // 5. STT listening -> click speaker button ("Nghe lại") calls abort() on STT before speaking.
+  await page.getByRole('button', { name: 'Nhập bằng giọng nói', exact: true }).click()
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'listening')
+  const abortsBeforeSpeak = await page.evaluate(() => globalThis.__sttAbortCalls)
+  await page.getByRole('button', { name: 'Nghe lại', exact: true }).click()
+  assert.ok((await page.evaluate(() => globalThis.__sttAbortCalls)) > abortsBeforeSpeak, 'Speaker click must abort active STT')
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'speaking')
+
+  // 6. Turn "Tự đọc" OFF -> stops reading immediately; when no vi-VN voice, turning ON shows warning and does NOT speak.
+  const cancelsBeforeOff = await page.evaluate(() => globalThis.__cancelCalls)
+  await autoReadBtn.click()
+  assert.equal(await autoReadBtn.getAttribute('aria-pressed'), 'false')
+  assert.ok((await page.evaluate(() => globalThis.__cancelCalls)) > cancelsBeforeOff)
+
+  await page.evaluate(() => {
+    globalThis.__mockVoices = [{ name: 'English US', lang: 'en-US' }]
+  })
+  const speaksBeforeMissingVi = await page.evaluate(() => globalThis.__speakCalls.length)
+  await autoReadBtn.click()
+  await page.getByText(/chưa có giọng đọc tiếng Việt \(vi-VN\)/i).waitFor()
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), speaksBeforeMissingVi)
+
+  assert.deepEqual(errors, [])
+})

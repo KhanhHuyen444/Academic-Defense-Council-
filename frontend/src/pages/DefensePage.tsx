@@ -6,7 +6,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Clock3, Send, Square, ArrowLeft } from 'lucide-react'
+import { Clock3, Send, Square, ArrowLeft, Volume2, VolumeX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VoiceBar } from '@/components/voice/VoiceBar'
 import { COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
@@ -59,11 +59,14 @@ function Duration({ start, end }: { start: string; end: string | null }) {
 function Session({ id }: { id: string }) {
   const { session, pending, active, busy, error, draft, previous, voice, write, valid, edit } = useDefense(id)
   const dialog = useRef<HTMLDialogElement>(null)
+  const [autoRead, setAutoRead] = useState(false)
+  const [interruptSignal, setInterruptSignal] = useState(0)
   const disabled = !active || !pending
   const turns = [...(session?.turns ?? [])].sort((a, b) => a.turn_index - b.turn_index)
   const answeredCount = turns.filter(t => t.student_answer !== undefined).length
   const title = thesisTitle(session?.thesis_id) || 'Phiên phản biện'
   const count = [...draft.text].length
+  const effectiveAutoRead = autoRead && session?.status === 'ACTIVE'
 
   return (
     <div className="defense-room relative isolate mx-auto w-full max-w-6xl [overflow-wrap:anywhere]">
@@ -90,7 +93,7 @@ function Session({ id }: { id: string }) {
             </div>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             {session?.status === 'COMPLETED' && (
               <Link
                 className="editorial-link text-sm font-semibold text-primary"
@@ -100,16 +103,41 @@ function Session({ id }: { id: string }) {
               </Link>
             )}
             {session?.status === 'ACTIVE' && (
-              <Button
-                className="shrink-0 border border-border-strong bg-transparent px-2.5 text-foreground shadow-none enabled:hover:bg-card sm:px-4"
-                disabled={!active}
-                onClick={() => dialog.current?.showModal()}
-              >
-                <Square size={14} />
-                <span>
-                  Kết thúc<span className="sr-only sm:not-sr-only"> phiên phản biện</span>
-                </span>
-              </Button>
+              <>
+                <button
+                  type="button"
+                  aria-pressed={autoRead}
+                  onClick={() => setAutoRead(prev => !prev)}
+                  title={
+                    autoRead
+                      ? 'Tắt tự động đọc câu hỏi mới'
+                      : 'Bật tự động đọc câu hỏi mới bằng tiếng Việt (vi-VN)'
+                  }
+                  className={cn(
+                    'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-semibold transition-colors sm:px-3',
+                    autoRead
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-border-strong bg-transparent text-muted-foreground hover:bg-card hover:text-foreground',
+                  )}
+                >
+                  {autoRead ? (
+                    <Volume2 size={15} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <VolumeX size={15} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>Tự đọc</span>
+                </button>
+                <Button
+                  className="shrink-0 border border-border-strong bg-transparent px-2.5 text-foreground shadow-none enabled:hover:bg-card sm:px-4"
+                  disabled={!active}
+                  onClick={() => dialog.current?.showModal()}
+                >
+                  <Square size={14} />
+                  <span>
+                    Kết thúc<span className="sr-only sm:not-sr-only"> phiên phản biện</span>
+                  </span>
+                </Button>
+              </>
             )}
           </div>
         </header>
@@ -195,7 +223,10 @@ function Session({ id }: { id: string }) {
                   className="min-h-[150px] max-h-[max(150px,32dvh)] [field-sizing:content] resize-none border-0 bg-transparent px-0 leading-6 focus-visible:outline-none"
                   aria-describedby={pending ? 'current-question limit' : 'limit'}
                   aria-invalid={!!count && !valid}
-                  onChange={e => edit(e.target.value)}
+                  onChange={e => {
+                    setInterruptSignal(n => n + 1)
+                    edit(e.target.value)
+                  }}
                   placeholder={disabled ? '' : 'Trả lời…'}
                 />
                 <div className="flex items-center justify-end gap-3 border-t border-border pt-2 [&>button:first-of-type]:bg-primary/15 [&>button:first-of-type]:text-burgundy [&>button:first-of-type:hover]:bg-primary/25">
@@ -204,6 +235,9 @@ function Session({ id }: { id: string }) {
                     disabled={disabled}
                     latestAiText={pending?.raw_ai_question}
                     onTranscriptReady={voice}
+                    autoRead={effectiveAutoRead}
+                    autoReadTriggerKey={pending?.turn_id}
+                    interruptSignal={interruptSignal}
                   />
                   <Button
                     className="shrink-0 shadow-sm"
