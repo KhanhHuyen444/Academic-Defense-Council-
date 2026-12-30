@@ -169,10 +169,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         if (!handsFreeRef.current || disabledRef.current || sttUserStoppedRef.current) return
         if (!hasSpokenInSessionRef.current) return
 
-        // Đủ 2 giây im lặng: chốt chữ còn kẹt ở interim, dừng STT và kích hoạt tự gửi qua effect.
+        // Đủ 2 giây im lặng: chốt chữ còn kẹt ở interim, đánh dấu đã dừng để onEnd không bắn trùng, rồi kích hoạt tự gửi qua effect.
         flushPendingInterim()
         setInterimText('')
-        sttUserStoppedRef.current = false
+        sttUserStoppedRef.current = true
         recognizerRef.current?.stop()
         voiceStateRef.current = 'idle'
         setVoiceState('idle')
@@ -326,7 +326,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     voiceStateRef.current = 'idle'
   }, [resetKey, clearAllTimers])
 
-  const effectiveAutoReadKey = autoReadTriggerKey ?? latestAiText ?? ''
+  const trimmedAiText = latestAiText?.trim() ?? ''
+  const effectiveAutoReadKey = autoReadTriggerKey
+    ? `${autoReadTriggerKey}::${trimmedAiText}`
+    : trimmedAiText
 
   // Barge-in khi sinh viên bắt đầu gõ phím / chỉnh sửa câu trả lời (chạy trước khi đồng bộ voiceStateRef).
   useEffect(() => {

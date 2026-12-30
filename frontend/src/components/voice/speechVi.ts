@@ -108,7 +108,12 @@ export function subscribeVietnameseVoice(
   }
 }
 
+let activeUtterance: SpeechSynthesisUtterance | null = null
+let speakSeq = 0
+
 export function cancelSpeech(): void {
+  speakSeq += 1
+  activeUtterance = null
   if (isSpeechSynthesisSupported()) {
     window.speechSynthesis.cancel()
   }
@@ -142,22 +147,37 @@ export function speakVietnamese(
   }
 
   const synth = window.speechSynthesis
+  const seq = ++speakSeq
+  activeUtterance = null
   synth.cancel()
 
   const utterance = new window.SpeechSynthesisUtterance(text)
   utterance.voice = voice
   utterance.lang = voice.lang || 'vi-VN'
   utterance.rate = 0.98
+  activeUtterance = utterance
+
+  let settled = false
 
   utterance.onstart = () => {
+    if (seq !== speakSeq) return
     handlers.onStart?.()
   }
   utterance.onend = () => {
+    if (seq !== speakSeq || settled) return
+    settled = true
+    if (activeUtterance === utterance) {
+      activeUtterance = null
+    }
     handlers.onEnd?.()
   }
   utterance.onerror = event => {
+    if (seq !== speakSeq || settled) return
+    settled = true
+    if (activeUtterance === utterance) {
+      activeUtterance = null
+    }
     if (event.error === 'canceled' || event.error === 'interrupted') {
-      handlers.onEnd?.()
       return
     }
     handlers.onError?.('Không thể phát giọng đọc tiếng Việt lúc này. Vui lòng thử lại.')
