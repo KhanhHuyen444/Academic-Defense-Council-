@@ -61,6 +61,30 @@ async function journey(t, server) {
   t.after(async () => { await p.close(); assert.deepEqual(issues, []) })
   await p.addInitScript(() => {
     globalThis.addEventListener('unhandledrejection', () => globalThis.console.error('unhandled rejection'))
+    globalThis.SpeechRecognition = class MockJourneySpeechRecognition {
+      constructor() {
+        this.lang = ''
+        this.interimResults = false
+        this.continuous = false
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+      }
+      start() {
+        this.onstart?.()
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: '[Voice Mock] Em xin trình bày về mục tiêu và phương pháp của đề tài.' } },
+          },
+        })
+        this.onend?.()
+      }
+      stop() { this.onend?.() }
+      abort() { this.onend?.() }
+    }
   })
   await p.goto(base)
   const student = button(p,'Sinh viên')
@@ -126,13 +150,13 @@ async function journey(t, server) {
       assert.equal(await item.locator('article details, blockquote').count(),0)
       if(q.answer){
         assert.equal(await item.locator('strong + p').textContent(),q.answer.student_answer)
-        assert.equal(await item.locator('strong').textContent(),q.answer.input_mode === 'VOICE' ? 'Sinh viên · Giọng nói' : 'Sinh viên')
+        assert.equal(await item.locator('strong').textContent(),'Sinh viên')
       } else assert.equal(await item.locator('strong').count(),0)
     }
     if(ended){
       assert.ok(Date.parse(s.ended)>=time)
       await p.getByText(/Đã kết thúc · Chỉ đọc/).waitFor()
-      for(const name of ['Mic mô phỏng','Gửi câu trả lời']) assert.ok(await button(p,name).isDisabled())
+      for(const name of ['Nhập bằng giọng nói','Gửi câu trả lời']) assert.ok(await button(p,name).isDisabled())
       assert.equal(await button(p,'Kết thúc phiên phản biện').count(),0)
     } else {
       assert.equal(s.ended,null)
@@ -150,7 +174,7 @@ async function journey(t, server) {
   }
   await verify()
   await answer('  Mục tiêu DEMO\n'+ 'Đ'.repeat(600))
-  await button(p,'Mic mô phỏng').click()
+  await button(p,'Nhập bằng giọng nói').click()
   const text=await input.inputValue()
   assert.match(text,/^\[Voice Mock\]/)
   await verify()
