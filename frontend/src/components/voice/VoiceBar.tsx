@@ -52,7 +52,15 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   const onTranscriptReadyRef = useRef(onTranscriptReady)
   const voiceStateRef = useRef<VoiceState>('idle')
   const lastAutoReadKeyRef = useRef<string | null>(null)
+  const autoReadTimerRef = useRef<number | null>(null)
   const prevInterruptRef = useRef(interruptSignal)
+
+  const clearAutoReadTimer = () => {
+    if (autoReadTimerRef.current !== null) {
+      window.clearTimeout(autoReadTimerRef.current)
+      autoReadTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
     onTranscriptReadyRef.current = onTranscriptReady
@@ -99,6 +107,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
   useEffect(() => {
     const stopAll = () => {
+      clearAutoReadTimer()
       recognizerRef.current?.abort()
       cancelSpeech()
     }
@@ -110,24 +119,33 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   }, [])
 
   useEffect(() => {
+    clearAutoReadTimer()
     recognizerRef.current?.abort()
     cancelSpeech()
+    voiceStateRef.current = 'idle'
   }, [resetKey])
+
+  const effectiveAutoReadKey = autoReadTriggerKey ?? latestAiText ?? ''
 
   // Barge-in khi sinh viên bắt đầu gõ phím / chỉnh sửa câu trả lời (chạy trước khi đồng bộ voiceStateRef).
   useEffect(() => {
     if (prevInterruptRef.current !== interruptSignal) {
       prevInterruptRef.current = interruptSignal
+      if (autoReadTimerRef.current !== null) {
+        clearAutoReadTimer()
+        lastAutoReadKeyRef.current = effectiveAutoReadKey
+      }
       if (voiceStateRef.current === 'speaking') {
         cancelSpeech()
         voiceStateRef.current = 'idle'
       }
     }
-  }, [interruptSignal])
+  }, [interruptSignal, effectiveAutoReadKey])
 
-  // Tự động đọc câu hỏi mới khi công tắc "Tự đọc" đang bật.
-  const effectiveAutoReadKey = autoReadTriggerKey ?? latestAiText ?? ''
+  // Tự động đọc câu hỏi mới khi công tắc "Tự đọc" đang bật (trì hoãn 100ms để tránh Chrome/Edge hủy utterance sau cancel()).
   useEffect(() => {
+    clearAutoReadTimer()
+
     if (!autoRead) {
       lastAutoReadKeyRef.current = null
       if (voiceStateRef.current === 'speaking') {
@@ -139,43 +157,54 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
     if (disabled || !latestAiText?.trim()) return
     if (lastAutoReadKeyRef.current === effectiveAutoReadKey) return
-    if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'speaking') return
 
-    lastAutoReadKeyRef.current = effectiveAutoReadKey
-    let failed = false
-    let ended = false
-    const result = speakVietnamese(latestAiText, {
-      onStart: () => {
-        voiceStateRef.current = 'speaking'
-        setVoiceState('speaking')
-      },
-      onEnd: () => {
-        ended = true
-        voiceStateRef.current = 'idle'
-        setVoiceState('idle')
-      },
-      onError: message => {
-        failed = true
-        voiceStateRef.current = 'error'
-        setVoiceState('error')
-        setNotice({ tone: 'danger', text: message })
-      },
-    })
+    const timerId = window.setTimeout(() => {
+      if (autoReadTimerRef.current === timerId) {
+        autoReadTimerRef.current = null
+      }
+      if (disabled || !autoRead || !latestAiText?.trim()) return
+      if (lastAutoReadKeyRef.current === effectiveAutoReadKey) return
+      if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'speaking') return
 
-    if (!result.ok) {
-      const warningText =
-        result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE
-      queueMicrotask(() => {
-        setVoiceState('idle')
-        setNotice({ tone: 'warning', text: warningText })
-      })
-    } else if (!failed && !ended) {
-      queueMicrotask(() => {
-        if (!failed && !ended) {
+      lastAutoReadKeyRef.current = effectiveAutoReadKey
+      let failed = false
+      let ended = false
+      const result = speakVietnamese(latestAiText, {
+        onStart: () => {
           voiceStateRef.current = 'speaking'
           setVoiceState('speaking')
-        }
+        },
+        onEnd: () => {
+          ended = true
+          voiceStateRef.current = 'idle'
+          setVoiceState('idle')
+        },
+        onError: message => {
+          failed = true
+          voiceStateRef.current = 'error'
+          setVoiceState('error')
+          setNotice({ tone: 'danger', text: message })
+        },
       })
+
+      if (!result.ok) {
+        setVoiceState('idle')
+        setNotice({
+          tone: 'warning',
+          text: result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE,
+        })
+      } else if (!failed && !ended) {
+        voiceStateRef.current = 'speaking'
+        setVoiceState('speaking')
+      }
+    }, 100)
+
+    autoReadTimerRef.current = timerId
+    return () => {
+      window.clearTimeout(timerId)
+      if (autoReadTimerRef.current === timerId) {
+        autoReadTimerRef.current = null
+      }
     }
   }, [autoRead, effectiveAutoReadKey, disabled, latestAiText])
 
@@ -196,7 +225,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return
     }
 
-    // Chống chồng tiếng 2 chiều (Barge-in): dừng phát TTS ngay khi bấm Mic.
+    // Chống chồng tiếng 2 chiều (Barge-in): hủy lịch tự đọc (nếu đang chờ 100ms) và dừng phát TTS ngay khi bấm Mic.
+    clearAutoReadTimer()
+    lastAutoReadKeyRef.current = effectiveAutoReadKey
     cancelSpeech()
     setInterimText('')
     setNotice(null)
@@ -246,6 +277,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   const handleToggleReadQuestion = () => {
     if (disabled || !latestAiText?.trim()) return
 
+    clearAutoReadTimer()
+    lastAutoReadKeyRef.current = effectiveAutoReadKey
+
     if (voiceState === 'speaking') {
       cancelSpeech()
       setVoiceState('idle')
@@ -291,70 +325,73 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   const readButtonLabel = isSpeaking ? 'Dừng phát' : autoRead ? 'Nghe lại' : 'Nghe câu hỏi'
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={handleToggleMic}
-        aria-label={isListening ? 'Dừng ghi âm' : 'Nhập bằng giọng nói'}
-        aria-pressed={isListening}
-        title={
-          isListening
-            ? 'Dừng nhận diện giọng nói'
-            : 'Nói tiếng Việt (vi-VN) để chuyển thành văn bản trước khi gửi'
-        }
-        className={
-          isListening
-            ? 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground transition-colors enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
-            : 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-card text-burgundy transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50'
-        }
-      >
-        {isListening ? (
-          <Square aria-hidden="true" size={16} strokeWidth={2} />
-        ) : (
-          <Mic aria-hidden="true" size={19} strokeWidth={1.8} />
-        )}
-      </button>
-
-      {showQuestionReader && (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={handleToggleReadQuestion}
-          aria-label={isSpeaking ? 'Dừng đọc câu hỏi' : readButtonLabel}
-          title={
-            !ttsSupported
-              ? UNSUPPORTED_TTS_MESSAGE
-              : !hasViVoice
-                ? NO_VI_VOICE_MESSAGE
-                : isSpeaking
-                  ? 'Dừng phát câu hỏi hiện tại'
-                  : 'Đọc câu hỏi hiện tại bằng giọng tiếng Việt (vi-VN)'
-          }
-          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-sm border border-border-strong bg-card px-3 text-xs font-semibold text-foreground transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isSpeaking ? (
-            <Square aria-hidden="true" size={14} strokeWidth={2} />
-          ) : (
-            <Volume2 aria-hidden="true" size={16} strokeWidth={1.8} />
-          )}
-          <span className="hidden sm:inline">{readButtonLabel}</span>
-        </button>
-      )}
-
-      {voiceState !== 'idle' && (
-        <VoiceStateBadge state={voiceState} />
-      )}
-
+    <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
       {isListening && interimText && (
         <p
           aria-live="polite"
           data-voice-interim
-          className="w-full rounded-sm border-l-2 border-primary/60 bg-muted/45 px-3 py-1.5 text-xs italic leading-relaxed text-muted-foreground"
+          title={interimText}
+          className="mr-auto min-w-0 max-w-full truncate rounded-sm border-l-2 border-primary/60 bg-muted/45 px-2.5 py-1.5 text-xs italic leading-snug text-muted-foreground"
         >
           Đang nghe: “{interimText}”
         </p>
       )}
+
+      <div className="flex shrink-0 items-center gap-2">
+        {voiceState !== 'idle' && (
+          <VoiceStateBadge state={voiceState} />
+        )}
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={handleToggleMic}
+          aria-label={isListening ? 'Dừng ghi âm' : 'Nhập bằng giọng nói'}
+          aria-pressed={isListening}
+          title={
+            isListening
+              ? 'Dừng nhận diện giọng nói'
+              : 'Nói tiếng Việt (vi-VN) để chuyển thành văn bản trước khi gửi'
+          }
+          className={
+            isListening
+              ? 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground transition-colors enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
+              : 'inline-flex size-11 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-card text-burgundy transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50'
+          }
+        >
+          {isListening ? (
+            <Square aria-hidden="true" size={16} strokeWidth={2} />
+          ) : (
+            <Mic aria-hidden="true" size={19} strokeWidth={1.8} />
+          )}
+        </button>
+
+        {showQuestionReader && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={handleToggleReadQuestion}
+            aria-label={isSpeaking ? 'Dừng đọc câu hỏi' : readButtonLabel}
+            title={
+              !ttsSupported
+                ? UNSUPPORTED_TTS_MESSAGE
+                : !hasViVoice
+                  ? NO_VI_VOICE_MESSAGE
+                  : isSpeaking
+                    ? 'Dừng phát câu hỏi hiện tại'
+                    : 'Đọc câu hỏi hiện tại bằng giọng tiếng Việt (vi-VN)'
+            }
+            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-sm border border-border-strong bg-card px-3 text-xs font-semibold text-foreground transition-colors enabled:hover:border-primary enabled:hover:bg-muted enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSpeaking ? (
+              <Square aria-hidden="true" size={14} strokeWidth={2} />
+            ) : (
+              <Volume2 aria-hidden="true" size={16} strokeWidth={1.8} />
+            )}
+            <span className="hidden sm:inline">{readButtonLabel}</span>
+          </button>
+        )}
+      </div>
 
       {notice && (
         <p
