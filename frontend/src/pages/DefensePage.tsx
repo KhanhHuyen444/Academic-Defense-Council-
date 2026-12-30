@@ -9,6 +9,7 @@ import { Link, Navigate, useParams } from 'react-router-dom'
 import { Clock3, Headphones, Send, Square, ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VoiceBar } from '@/components/voice/VoiceBar'
+import { isHttpApiMode } from '@/services/api'
 import { COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
 import { Council } from './defense/Council'
 import { History } from './defense/Turns'
@@ -83,10 +84,10 @@ function Session({ id }: { id: string }) {
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground sm:text-xs">
               {session ? (
                 <span className={cn('rounded-sm px-2 py-0.5 font-semibold', statusTone[session.status])}>
-                  DEMO · {labels[session.status]}
+                  {isHttpApiMode() ? labels[session.status] : `DEMO · ${labels[session.status]}`}
                 </span>
               ) : (
-                <span className="font-semibold text-burgundy">DEMO</span>
+                !isHttpApiMode() && <span className="font-semibold text-burgundy">DEMO</span>
               )}
               {session && <Duration start={session.started_at} end={session.ended_at} />}
               <span className="editorial-numeric">Đã trả lời {answeredCount} câu</span>

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { Card } from '@/components/ui/card'
-import type { createApi } from '@/services/api'
+import { isHttpApiMode, type createApi } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { labels, useRecentSessions } from './useRecentSessions'
 import { isHistoryExample } from '../historyDemo'
@@ -54,8 +54,8 @@ export function RecentSessions({ api }: { api: ReturnType<typeof createApi> }) {
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold tracking-tight text-foreground">
-                    Phiên {s.session_id.slice(0, 8)}
+                  <span className="font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
+                    {s.thesis_title || 'Phiên ' + s.session_id.slice(0, 8)}
                   </span>
                   <span
                     className={cn(
@@ -92,7 +92,9 @@ export function RecentSessions({ api }: { api: ReturnType<typeof createApi> }) {
       <div className="border-t border-border bg-background/60 px-5 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs leading-5 text-muted-foreground">
-            Lịch sử DEMO chỉ được lưu trong thẻ trình duyệt này.
+            {isHttpApiMode()
+              ? 'Danh sách phiên được đồng bộ từ máy chủ.'
+              : 'Lịch sử DEMO chỉ được lưu trong thẻ trình duyệt này.'}
           </p>
           <Link
             to="/result"

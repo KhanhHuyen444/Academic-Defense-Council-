@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card'
 import { HeroAmbientMesh } from './home/HeroAmbientMesh'
 import { isHistoryExample } from './historyDemo'
 import { COUNCIL_EXPERTS, COUNCIL_EXPERT_BY_ROLE, type ExpertIconKey } from '@/config/councilExperts'
-import { createApi, type Transcript } from '@/services/api'
+import { createApi, isHttpApiMode, type Transcript } from '@/services/api'
 import { demoAssessment, demoOverview, demoTurns, dimensionNames } from '@/services/demoAssessment'
 
 const EXPERT_ICONS: Record<ExpertIconKey, typeof BookOpen> = {
@@ -33,11 +33,12 @@ const names: Record<Criterion, string> = {
 }
 
 function ReportTitle() {
+  const httpMode = isHttpApiMode()
   return (
     <header>
       <p className="mb-3 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-burgundy">
         <span className="h-0.5 w-7 bg-primary" aria-hidden="true" />
-        Phiên luyện tập · <span>DEMO</span>
+        {httpMode ? 'Phiên bảo vệ' : <>Phiên luyện tập · <span>DEMO</span></>}
       </p>
       <h1 className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.025em] sm:text-4xl">
         Kết quả <span className="text-primary">phản biện</span>
@@ -622,7 +623,7 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
   useEffect(() => {
     if (example) return
     let active = true
-    const api = createApi('STUDENT', { mode: 'mock' })
+    const api = createApi('STUDENT')
     async function load() {
       try {
         const selected = id ?? (await api.getRecentSessions())
@@ -656,6 +657,21 @@ function SessionResult({ id, example }: { id: string | null; example: boolean })
       Phiên này chưa có kết quả. <Link to={'/defense/' + session.session_id} className="editorial-link font-semibold text-primary">Xem phiên</Link>
     </p>
   )
+  if (!session && !example && isHttpApiMode()) {
+    return (
+      <section className="rounded-sm border border-border border-l-2 border-l-status-info bg-card p-5 shadow-surface sm:p-6">
+        <h2 className="text-base font-bold tracking-tight text-foreground sm:text-lg">
+          Chưa có phiên hoàn thành
+        </h2>
+        <p className="editorial-prose mt-2 text-sm text-muted-foreground sm:text-[15px]">
+          Khi bạn kết thúc một phiên phản biện, toàn văn hỏi đáp và trạng thái chờ đánh giá sẽ hiển thị tại đây.
+        </p>
+        <Link className="editorial-link mt-4 text-sm font-semibold text-primary" to="/history">
+          Xem lịch sử phiên <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      </section>
+    )
+  }
   const turns = session?.turns ?? demoTurns
   return (
     <>

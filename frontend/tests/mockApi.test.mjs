@@ -234,7 +234,10 @@ test('Storage write failure is sanitized and not retried; HTTP mode never falls 
   const {api}=setup({storage:{getItem:()=>null,setItem:()=>{writes++;throw new Error('private detail')}}})
   await reject(api.uploadDocument(upload),'INTERNAL_ERROR')
   assert.equal(writes,1)
-  assert.throws(()=>createApi('STUDENT',{mode:'http'}),e=>e instanceof ApiError && e.status===503)
+  const httpClient = createApi('STUDENT', { mode: 'http', fetchImpl: async () => { throw new Error('offline') } })
+  assert.equal(httpClient.resetMockFixtures, undefined)
+  await reject(httpClient.getRecentSessions(), 'SERVICE_UNAVAILABLE')
+  assert.equal(writes, 1)
 })
 
 test('Role getter gates all operations, including mid-upload changes',async()=>{

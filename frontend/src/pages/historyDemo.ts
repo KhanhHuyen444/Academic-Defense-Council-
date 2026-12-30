@@ -1,4 +1,4 @@
-import { createApi } from '@/services/api'
+import { createApi, isHttpApiMode } from '@/services/api'
 import { mockStorage, type Turn } from '@/services/mockStorage'
 import { rememberTitle, thesisTitle } from './upload/thesisTitle'
 
@@ -57,6 +57,7 @@ const examples = [
 ]
 
 export function isHistoryExample(doc: string) {
+  if (isHttpApiMode()) return false
   return examples.some(example => example.doc === doc)
 }
 
@@ -85,6 +86,9 @@ function seedHistory() {
 }
 
 export function createHistoryClient() {
+  if (isHttpApiMode()) {
+    return createApi('STUDENT')
+  }
   const api = createApi('STUDENT', { mode: 'mock' })
   return {
     ...api,

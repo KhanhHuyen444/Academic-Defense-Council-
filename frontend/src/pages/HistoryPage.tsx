@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useRole } from '@/context/RoleContext'
+import { isHttpApiMode } from '@/services/api'
 import { createHistoryClient, isHistoryExample } from './historyDemo'
 import { HistoryMasthead } from './HistoryMasthead'
 import { HeroAmbientMesh } from './home/HeroAmbientMesh'
@@ -63,12 +64,14 @@ function StudentHistory() {
   const [oldestFirst, setOldestFirst] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
   const [counts, setCounts] = useState<Record<string, number | null>>({})
-  // Session summaries are newest first. Load counts separately so a missing
-  // transcript never blocks access to the other sessions.
+  // Session summaries are newest first. In HTTP mode, turn_count comes directly
+  // from GET /api/sessions (no N+1). Only fetch getSession() when turn_count is absent (MOCK mode).
   useEffect(() => {
     if (!sessions?.length) return
+    const missingCounts = sessions.filter(s => typeof s.turn_count !== 'number')
+    if (!missingCounts.length) return
     let active = true
-    void Promise.all(sessions.map(async ({ session_id: id }) => {
+    void Promise.all(missingCounts.map(async ({ session_id: id }) => {
       try {
         const { turns } = await api.getSession(id)
         return [id, turns.length] as const
@@ -96,7 +99,7 @@ function StudentHistory() {
 
   const rows = useMemo(() => sessions?.map(session => ({
     ...session,
-    title: thesisTitle(session.thesis_id) || 'Phiên ' + session.session_id.slice(0, 8),
+    title: session.thesis_title || thesisTitle(session.thesis_id) || 'Phiên ' + session.session_id.slice(0, 8),
   })) ?? [], [sessions])
   const term = searchText(query)
   const visible = rows.filter(row => (!statusFilter || row.status === statusFilter) &&
@@ -154,10 +157,11 @@ function StudentHistory() {
               : 'Tải tài liệu và bắt đầu phản biện để lưu phiên đầu tiên.'}</p>
           </div> :
           <ul aria-label="Danh sách phiên" className="border-y border-border-strong/70 py-2">
-            {visible.map(({ session_id: id, thesis_id, status, started_at, ended_at, title }, i) => {
+            {visible.map(({ session_id: id, thesis_id, status, started_at, ended_at, title, turn_count }, i) => {
               const active = status === 'ACTIVE'
               const isLatestActive = active && id === latestActiveId
               const start = new Date(started_at)
+              const resolvedCount = typeof turn_count === 'number' ? turn_count : counts[id]
               return <motion.li key={id} initial={reduced ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: reduced ? 0 : Math.min(i, 5) * .05, duration: reduced ? 0 : .28, ease: EDITORIAL_EASE }}
                 className="group grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 py-1.5 sm:grid-cols-[8.25rem_auto_minmax(0,1fr)] sm:gap-x-5 sm:py-2">
@@ -190,7 +194,7 @@ function StudentHistory() {
                         {labels[status]}
                       </span>
                       <SessionTime start={start.getTime()} end={ended_at} active={active}/>
-                      <span className="editorial-numeric">{counts[id] === null ? 'Chưa rõ' : counts[id] ?? '…'} lượt hỏi</span>
+                      <span className="editorial-numeric">{resolvedCount === null ? 'Chưa rõ' : resolvedCount ?? '…'} lượt hỏi</span>
                       {isHistoryExample(thesis_id) && <span className="border-l border-border-strong pl-3 text-[11px] font-medium tracking-wider">DEMO</span>}
                     </div>
                   </div>
@@ -210,7 +214,9 @@ function StudentHistory() {
             })}
           </ul>}
       <p className="mt-5 text-xs leading-5 text-muted-foreground">
-        Phiên được lưu trong thẻ trình duyệt này. Phiên mẫu có nhãn DEMO.
+        {isHttpApiMode()
+          ? 'Lịch sử phiên phản biện được đồng bộ trực tiếp từ hệ thống.'
+          : 'Phiên được lưu trong thẻ trình duyệt này. Phiên mẫu có nhãn DEMO.'}
       </p>
     </HeroFadeUp>
   </article>
