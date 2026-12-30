@@ -6,7 +6,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Clock3, Send, Square, ArrowLeft, Volume2, VolumeX } from 'lucide-react'
+import { Clock3, Headphones, Send, Square, ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VoiceBar } from '@/components/voice/VoiceBar'
 import { COUNCIL_EXPERT_BY_ROLE } from '@/config/councilExperts'
@@ -59,14 +59,14 @@ function Duration({ start, end }: { start: string; end: string | null }) {
 function Session({ id }: { id: string }) {
   const { session, pending, active, busy, error, draft, previous, voice, write, valid, edit } = useDefense(id)
   const dialog = useRef<HTMLDialogElement>(null)
-  const [autoRead, setAutoRead] = useState(false)
+  const [handsFree, setHandsFree] = useState(false)
   const [interruptSignal, setInterruptSignal] = useState(0)
   const disabled = !active || !pending
   const turns = [...(session?.turns ?? [])].sort((a, b) => a.turn_index - b.turn_index)
   const answeredCount = turns.filter(t => t.student_answer !== undefined).length
   const title = thesisTitle(session?.thesis_id) || 'Phiên phản biện'
   const count = [...draft.text].length
-  const effectiveAutoRead = autoRead && session?.status === 'ACTIVE'
+  const effectiveHandsFree = handsFree && session?.status === 'ACTIVE'
 
   return (
     <div className="defense-room relative isolate mx-auto w-full max-w-6xl [overflow-wrap:anywhere]">
@@ -106,26 +106,22 @@ function Session({ id }: { id: string }) {
               <>
                 <button
                   type="button"
-                  aria-pressed={autoRead}
-                  onClick={() => setAutoRead(prev => !prev)}
+                  aria-pressed={handsFree}
+                  onClick={() => setHandsFree(prev => !prev)}
                   title={
-                    autoRead
-                      ? 'Tắt tự động đọc câu hỏi mới'
-                      : 'Bật tự động đọc câu hỏi mới bằng tiếng Việt (vi-VN)'
+                    handsFree
+                      ? 'Tắt vấn đáp tự động'
+                      : 'Vấn đáp tự động: hội đồng tự đọc câu hỏi (vi-VN), tự mở micro và tự gửi sau 2 giây im lặng'
                   }
                   className={cn(
                     'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-semibold transition-colors sm:px-3',
-                    autoRead
+                    handsFree
                       ? 'border-primary bg-primary/10 text-primary'
                       : 'border-border-strong bg-transparent text-muted-foreground hover:bg-card hover:text-foreground',
                   )}
                 >
-                  {autoRead ? (
-                    <Volume2 size={15} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <VolumeX size={15} strokeWidth={1.8} aria-hidden="true" />
-                  )}
-                  <span>Tự đọc</span>
+                  <Headphones size={15} strokeWidth={handsFree ? 2 : 1.8} aria-hidden="true" />
+                  <span>Vấn đáp tự động</span>
                 </button>
                 <Button
                   className="shrink-0 border border-border-strong bg-transparent px-2.5 text-foreground shadow-none enabled:hover:bg-card sm:px-4"
@@ -235,9 +231,12 @@ function Session({ id }: { id: string }) {
                     disabled={disabled}
                     latestAiText={pending?.raw_ai_question}
                     onTranscriptReady={voice}
-                    autoRead={effectiveAutoRead}
+                    handsFree={effectiveHandsFree}
+                    autoRead={effectiveHandsFree}
                     autoReadTriggerKey={pending?.turn_id}
                     interruptSignal={interruptSignal}
+                    canAutoSubmit={valid && !busy && !disabled}
+                    onAutoSubmit={() => void write('submit')}
                   />
                   <Button
                     className="shrink-0 shadow-sm"

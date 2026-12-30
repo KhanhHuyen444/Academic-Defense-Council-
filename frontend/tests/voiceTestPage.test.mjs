@@ -460,8 +460,8 @@ test('DefensePage · D4.6 Auto-read vi-VN toggle, Barge-in on typing, STT abort 
   const textarea = page.locator('textarea#answer')
   await textarea.waitFor()
 
-  // 1. "Tự đọc" defaults to aria-pressed="false" and never speaks automatically.
-  const autoReadBtn = page.getByRole('button', { name: 'Tự đọc', exact: true })
+  // 1. "Vấn đáp tự động" defaults to aria-pressed="false" and never speaks automatically.
+  const autoReadBtn = page.getByRole('button', { name: 'Vấn đáp tự động', exact: true })
   assert.equal(await autoReadBtn.getAttribute('aria-pressed'), 'false')
   assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), 0)
 
@@ -526,5 +526,249 @@ test('DefensePage · D4.6 Auto-read vi-VN toggle, Barge-in on typing, STT abort 
   await page.getByText(/chưa có giọng đọc tiếng Việt \(vi-VN\)/i).waitFor()
   assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), speaksBeforeMissingVi)
 
+  assert.deepEqual(errors, [])
+})
+
+test('DefensePage · D4.7 Hands-free full loop (auto-read -> auto-mic -> interim + 2s silence -> flush & auto-submit -> read turn 2)', async t => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(15000)
+
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.addInitScript(() => {
+    globalThis.__speakCalls = []
+    globalThis.__utterances = []
+    globalThis.__cancelCalls = 0
+    globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+    globalThis.__sttInstances = []
+
+    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: class MockSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text
+          this.lang = ''
+          this.voice = null
+          this.rate = 1
+          this.onstart = null
+          this.onend = null
+          this.onerror = null
+        }
+      },
+    })
+
+    Object.defineProperty(globalThis, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => globalThis.__mockVoices,
+        speak: utterance => {
+          globalThis.__speakCalls.push({ text: utterance.text, lang: utterance.lang })
+          globalThis.__utterances.push(utterance)
+          utterance.onstart?.()
+        },
+        cancel: () => {
+          globalThis.__cancelCalls += 1
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    })
+
+    globalThis.SpeechRecognition = class ControllableSpeechRecognition {
+      constructor() {
+        this.lang = ''
+        this.interimResults = false
+        this.continuous = false
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+        globalThis.__sttInstances.push(this)
+      }
+      start() {
+        this.onstart?.()
+      }
+      stop() {
+        // Simulate Chrome/Edge emitting a late final right on stop() to verify no duplicate text.
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: 'Em xin trình bày câu trả lời chỉ ở interim.' } },
+          },
+        })
+        this.onend?.()
+      }
+      abort() {
+        this.onend?.()
+      }
+    }
+  })
+
+  await page.goto(base)
+  const session = await page.evaluate(async () => {
+    const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
+    const { thesis_id } = await api.uploadDocument({
+      file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
+      title: 'DEMO D4.7 Hands-free 2s',
+    })
+    return api.createSession({ thesis_id })
+  })
+
+  await page.goto(base + 'defense/' + session.session_id)
+  await page.locator('textarea#answer').waitFor()
+
+  // Turn on "Vấn đáp tự động" -> auto-reads turn 1.
+  await page.getByRole('button', { name: 'Vấn đáp tự động', exact: true }).click()
+  await page.locator('[data-voice-state="speaking"]').waitFor()
+  assert.equal(await page.evaluate(() => globalThis.__speakCalls.length), 1)
+
+  // Finish reading turn 1 naturally -> after ~250ms, STT opens automatically.
+  await page.evaluate(() => {
+    globalThis.__utterances.at(-1)?.onend?.()
+  })
+  await page.locator('[data-voice-state="listening"]').waitFor()
+
+  // Student speaks ONLY interim (no isFinal yet) and pauses for 2s -> flushes interim & auto-submits!
+  await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    rec.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: false, length: 1, 0: { transcript: 'Em xin trình bày câu trả lời chỉ ở interim.' } },
+      },
+    })
+  })
+  await page.locator('[data-voice-interim]').waitFor()
+
+  // After 2s silence -> auto-submits turn 1 (without duplicate text), advances to turn 2, and auto-reads turn 2.
+  await page.locator('ol > li').nth(1).waitFor({ timeout: 6000 })
+  assert.equal(
+    await page.locator('ol strong + p').first().textContent(),
+    'Em xin trình bày câu trả lời chỉ ở interim.',
+  )
+  await page.locator('[data-voice-state="speaking"]').waitFor({ timeout: 5000 })
+  const calls = await page.evaluate(() => globalThis.__speakCalls)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].lang, 'vi-VN')
+
+  assert.deepEqual(errors, [])
+})
+
+test('DefensePage · D4.7 stopping mic or typing during 2s silence cancels auto-submit and preserves draft', async t => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(15000)
+
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.addInitScript(() => {
+    globalThis.__utterances = []
+    globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+    globalThis.__sttInstances = []
+
+    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: class MockSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text
+          this.lang = ''
+          this.voice = null
+          this.rate = 1
+          this.onstart = null
+          this.onend = null
+          this.onerror = null
+        }
+      },
+    })
+
+    Object.defineProperty(globalThis, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => globalThis.__mockVoices,
+        speak: utterance => {
+          globalThis.__utterances.push(utterance)
+          utterance.onstart?.()
+        },
+        cancel: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    })
+
+    globalThis.SpeechRecognition = class ControllableSpeechRecognition {
+      constructor() {
+        this.lang = ''
+        this.interimResults = false
+        this.continuous = false
+        this.onstart = null
+        this.onresult = null
+        this.onerror = null
+        this.onend = null
+        globalThis.__sttInstances.push(this)
+      }
+      start() {
+        this.onstart?.()
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {
+        this.onend?.()
+      }
+    }
+  })
+
+  await page.goto(base)
+  const session = await page.evaluate(async () => {
+    const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
+    const { thesis_id } = await api.uploadDocument({
+      file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
+      title: 'DEMO D4.7 Stop/Type Cancel',
+    })
+    return api.createSession({ thesis_id })
+  })
+
+  await page.goto(base + 'defense/' + session.session_id)
+  const textarea = page.locator('textarea#answer')
+  await textarea.waitFor()
+
+  await page.getByRole('button', { name: 'Vấn đáp tự động', exact: true }).click()
+  await page.locator('[data-voice-state="speaking"]').waitFor()
+  await page.evaluate(() => {
+    globalThis.__utterances.at(-1)?.onend?.()
+  })
+  await page.locator('[data-voice-state="listening"]').waitFor()
+
+  // Speak interim, then click red Stop Mic button before 2s expires -> flushes text, cancels auto-submit.
+  await page.evaluate(() => {
+    const rec = globalThis.__sttInstances.at(-1)
+    rec.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: false, length: 1, 0: { transcript: 'Em xin trình bày để kiểm tra dừng tay.' } },
+      },
+    })
+  })
+  await page.locator('[data-voice-interim]').waitFor()
+  await page.getByRole('button', { name: 'Dừng ghi âm', exact: true }).click()
+  assert.equal(await textarea.inputValue(), 'Em xin trình bày để kiểm tra dừng tay.')
+
+  // Wait > 2.3s to confirm auto-submit was cancelled and draft remains editable.
+  await page.waitForTimeout(2300)
+  assert.equal(await page.locator('ol > li').count(), 1)
+  await textarea.fill('Em xin trình bày để kiểm tra dừng tay và sửa thêm.')
+  assert.equal(await textarea.inputValue(), 'Em xin trình bày để kiểm tra dừng tay và sửa thêm.')
   assert.deepEqual(errors, [])
 })
