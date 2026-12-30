@@ -80,7 +80,7 @@ function Session({ id }: { id: string }) {
             <h1 title={title} className="min-w-0 line-clamp-1 text-base font-bold tracking-tight sm:text-xl">
               {title}
             </h1>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground sm:text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground sm:text-xs">
               {session ? (
                 <span className={cn('rounded-sm px-2 py-0.5 font-semibold', statusTone[session.status])}>
                   DEMO · {labels[session.status]}
@@ -93,7 +93,7 @@ function Session({ id }: { id: string }) {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {session?.status === 'COMPLETED' && (
               <Link
                 className="editorial-link text-sm font-semibold text-primary"
@@ -225,7 +225,7 @@ function Session({ id }: { id: string }) {
                   }}
                   placeholder={disabled ? '' : 'Trả lời…'}
                 />
-                <div className="flex items-center justify-end gap-3 border-t border-border pt-2 [&>button:first-of-type]:bg-primary/15 [&>button:first-of-type]:text-burgundy [&>button:first-of-type:hover]:bg-primary/25">
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2 sm:gap-3 [&>button:first-of-type]:bg-primary/15 [&>button:first-of-type]:text-burgundy [&>button:first-of-type:hover]:bg-primary/25">
                   <VoiceBar
                     key={pending?.turn_id}
                     disabled={disabled}
