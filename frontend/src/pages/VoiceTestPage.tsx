@@ -104,6 +104,8 @@ export function VoiceTestPage() {
   const autoStopTimeoutRef = useRef<number | null>(null)
   const recordingUrlRef = useRef<string | null>(null)
   const playbackAudioRef = useRef<HTMLAudioElement | null>(null)
+  const startingMicRef = useRef(false)
+  const isSpeakingSampleRef = useRef(false)
   const mountedRef = useRef(true)
 
   const revokeRecordingUrl = useCallback(() => {
@@ -150,6 +152,7 @@ export function VoiceTestPage() {
   }, [])
 
   const stopSpeaker = useCallback(() => {
+    isSpeakingSampleRef.current = false
     cancelSpeech()
     setIsSpeakingSample(false)
   }, [])
@@ -171,6 +174,8 @@ export function VoiceTestPage() {
   }, [stopRecordingHardware])
 
   const cleanupAllResources = useCallback(() => {
+    startingMicRef.current = false
+    isSpeakingSampleRef.current = false
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.onstop = null
       recorderRef.current.ondataavailable = null
@@ -210,6 +215,15 @@ export function VoiceTestPage() {
   }, [cleanupAllResources])
 
   const startRecording = async () => {
+    if (
+      startingMicRef.current ||
+      streamRef.current !== null ||
+      voiceState === 'listening' ||
+      voiceState === 'thinking'
+    ) {
+      return
+    }
+
     // Chống chồng tiếng: dừng loa và bản nghe lại trước khi bật mic.
     stopSpeaker()
     stopPlayback()
@@ -228,6 +242,7 @@ export function VoiceTestPage() {
       return
     }
 
+    startingMicRef.current = true
     setVoiceState('thinking')
 
     try {
@@ -316,6 +331,8 @@ export function VoiceTestPage() {
       if (!mountedRef.current) return
       setMicError(classifyMicError(error))
       setVoiceState('error')
+    } finally {
+      startingMicRef.current = false
     }
   }
 
@@ -328,19 +345,27 @@ export function VoiceTestPage() {
 
     // Chống chồng tiếng: dừng mic hoặc bản ghi đang phát trước khi đọc câu hỏi mẫu.
     if (voiceState === 'listening') stopRecording()
+    isSpeakingSampleRef.current = true
     stopPlayback()
     setSpeakerWarning(null)
 
+    let failed = false
+    let ended = false
     const result = speakVietnamese(SAMPLE_EXPERT.sampleQuestion, {
       onStart: () => {
+        isSpeakingSampleRef.current = true
         setIsSpeakingSample(true)
         setVoiceState('speaking')
       },
       onEnd: () => {
+        ended = true
+        isSpeakingSampleRef.current = false
         setIsSpeakingSample(false)
         setVoiceState('idle')
       },
       onError: message => {
+        failed = true
+        isSpeakingSampleRef.current = false
         setIsSpeakingSample(false)
         setSpeakerWarning(message)
         setVoiceState('error')
@@ -348,12 +373,13 @@ export function VoiceTestPage() {
     })
 
     if (!result.ok) {
+      isSpeakingSampleRef.current = false
       setIsSpeakingSample(false)
       setVoiceState('idle')
       setSpeakerWarning(
         result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE,
       )
-    } else {
+    } else if (!failed && !ended) {
       setIsSpeakingSample(true)
       setVoiceState('speaking')
     }
@@ -532,7 +558,9 @@ export function VoiceTestPage() {
                   setVoiceState('speaking')
                 }}
                 onPause={() => {
-                  setVoiceState(prev => (prev === 'speaking' ? 'idle' : prev))
+                  setVoiceState(prev =>
+                    prev === 'speaking' && !isSpeakingSampleRef.current ? 'idle' : prev,
+                  )
                 }}
                 onEnded={() => {
                   setVoiceState('idle')
@@ -558,6 +586,7 @@ export function VoiceTestPage() {
                   </p>
                   <Button
                     type="button"
+                    disabled={isBusy}
                     onClick={startRecording}
                     className="mt-3 min-h-10 rounded-sm border border-status-danger/40 bg-card text-status-danger enabled:hover:bg-status-danger-soft"
                   >

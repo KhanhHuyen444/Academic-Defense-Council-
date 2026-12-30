@@ -79,10 +79,16 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     }
 
     setTtsNotice(null)
+    let failed = false
+    let ended = false
     const result = speakVietnamese(latestAiText, {
       onStart: () => setVoiceState('speaking'),
-      onEnd: () => setVoiceState('idle'),
+      onEnd: () => {
+        ended = true
+        setVoiceState('idle')
+      },
       onError: message => {
+        failed = true
         setVoiceState('error')
         setTtsNotice(message)
       },
@@ -91,7 +97,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     if (!result.ok) {
       setVoiceState('idle')
       setTtsNotice(result.reason === 'UNSUPPORTED' ? UNSUPPORTED_TTS_MESSAGE : NO_VI_VOICE_MESSAGE)
-    } else {
+    } else if (!failed && !ended) {
       setVoiceState('speaking')
     }
   }

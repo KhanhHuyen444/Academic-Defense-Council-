@@ -36,6 +36,7 @@ test('VoiceTestPage · layout, 320px/390px mobile, Light/Dark mode, mic permissi
     globalThis.__speakCalls = []
     globalThis.__cancelCalls = 0
     globalThis.__mockVoices = [{ name: 'English US', lang: 'en-US' }]
+    globalThis.__voiceListeners = []
 
     Object.defineProperty(globalThis.navigator, 'mediaDevices', {
       configurable: true,
@@ -70,8 +71,14 @@ test('VoiceTestPage · layout, 320px/390px mobile, Light/Dark mode, mic permissi
         cancel: () => {
           globalThis.__cancelCalls += 1
         },
-        addEventListener: () => {},
-        removeEventListener: () => {},
+        addEventListener: (event, fn) => {
+          if (event === 'voiceschanged') globalThis.__voiceListeners.push(fn)
+        },
+        removeEventListener: (event, fn) => {
+          if (event === 'voiceschanged') {
+            globalThis.__voiceListeners = globalThis.__voiceListeners.filter(l => l !== fn)
+          }
+        },
       },
     })
   })
@@ -127,10 +134,12 @@ test('VoiceTestPage · layout, 320px/390px mobile, Light/Dark mode, mic permissi
   await alert.getByRole('button', { name: 'Thử lại' }).waitFor()
   assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'error')
 
-  // When a vi-VN voice exists, clicking sample button calls speechSynthesis.speak with vi-VN.
+  // When a vi-VN voice arrives via voiceschanged, UI updates to show it and speaking uses vi-VN.
   await page.evaluate(() => {
     globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+    for (const listener of globalThis.__voiceListeners) listener()
   })
+  await page.getByText(/Giọng tiếng Việt khả dụng:.*Microsoft HoaiMy Online \(vi-VN\)/).waitFor()
   await page.getByRole('button', { name: 'Nghe thử câu hỏi mẫu' }).click()
   const speakCalls = await page.evaluate(() => globalThis.__speakCalls)
   assert.equal(speakCalls.length, 1)
@@ -143,6 +152,85 @@ test('VoiceTestPage · layout, 320px/390px mobile, Light/Dark mode, mic permissi
   await page.getByRole('heading', { level: 1, name: /Vững vàng bảo vệ luận văn/ }).waitFor()
   const cancelsAfter = await page.evaluate(() => globalThis.__cancelCalls)
   assert.ok(cancelsAfter > cancelsBefore, 'speechSynthesis.cancel() called on unmount')
+
+  assert.deepEqual(errors, [])
+})
+
+test('VoiceBar on /defense · vi-VN TTS and Mic mô phỏng cancels speech to prevent overlap', async t => {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(10000)
+
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.addInitScript(() => {
+    globalThis.__speakCalls = []
+    globalThis.__cancelCalls = 0
+    globalThis.__mockVoices = [{ name: 'Microsoft HoaiMy Online', lang: 'vi-VN' }]
+
+    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: class MockSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text
+          this.lang = ''
+          this.voice = null
+          this.rate = 1
+          this.onstart = null
+          this.onend = null
+          this.onerror = null
+        }
+      },
+    })
+
+    Object.defineProperty(globalThis, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => globalThis.__mockVoices,
+        speak: utterance => {
+          globalThis.__speakCalls.push({ text: utterance.text, lang: utterance.lang })
+          utterance.onstart?.()
+        },
+        cancel: () => {
+          globalThis.__cancelCalls += 1
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    })
+  })
+
+  await page.goto(base)
+  const session = await page.evaluate(async () => {
+    const api = (await import('/src/services/api.ts')).createApi('STUDENT', { latencyMs: 0, processingMs: 0 })
+    const { thesis_id } = await api.uploadDocument({
+      file: new globalThis.File(['%PDF-'], 'demo.pdf', { type: 'application/pdf' }),
+      title: 'DEMO VoiceBar',
+    })
+    return api.createSession({ thesis_id })
+  })
+
+  await page.goto(base + 'defense/' + session.session_id)
+  await page.locator('textarea').waitFor()
+
+  // Click "Nghe câu hỏi" -> speaks with vi-VN voice and shows speaking badge.
+  await page.getByRole('button', { name: 'Nghe câu hỏi', exact: true }).click()
+  const speakCalls = await page.evaluate(() => globalThis.__speakCalls)
+  assert.equal(speakCalls.length, 1)
+  assert.equal(speakCalls[0].lang, 'vi-VN')
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'speaking')
+
+  // Click "Mic mô phỏng" -> automatically calls speechSynthesis.cancel() and inserts transcript.
+  const cancelsBeforeMic = await page.evaluate(() => globalThis.__cancelCalls)
+  await page.getByRole('button', { name: 'Mic mô phỏng', exact: true }).click()
+  const cancelsAfterMic = await page.evaluate(() => globalThis.__cancelCalls)
+  assert.ok(cancelsAfterMic > cancelsBeforeMic, 'speechSynthesis.cancel() called when Mic clicked')
+  assert.equal(await page.locator('[data-voice-state]').getAttribute('data-voice-state'), 'idle')
+  assert.match(await page.locator('textarea').inputValue(), /^\[Voice Mock\]/)
 
   assert.deepEqual(errors, [])
 })
