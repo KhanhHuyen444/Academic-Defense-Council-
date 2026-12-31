@@ -682,3 +682,110 @@ Trả `200 OK` với object `{ "sessions": [...] }`. Mỗi phần tử gồm đ�
 ```
 
 Khi sinh viên chưa có phiên nào, trả `200 OK` với `{ "sessions": [] }`. Các lỗi xác thực, phân quyền và lỗi hệ thống tuân theo §7.9 (`401 INVALID_USER`, `403 NOT_AUTHORIZED`, `500 INTERNAL_ERROR`, `503 SERVICE_UNAVAILABLE`).
+
+## 8. API chấm độc lập, đối chiếu và duyệt kết quả (D7.1)
+
+Đây là đặc tả cho các route mới. Giữ nguyên §4.5, §5 và §7, kể cả response của Get và Manual End.
+
+### 8.1. Phạm vi và quyền
+
+- Bảy route dưới /api/lecturer yêu cầu LECTURER. Prototype dùng hàng đợi chung các phiên COMPLETED có Document cùng chủ với Session. Chỉ một người chấm mỗi phiên. Lần ghi đầu tiên gắn hồ sơ với giảng viên đang xác thực. Sau đó chỉ người này được liệt kê, đọc và ghi hồ sơ đó. Chưa có phân công theo hội đồng trong schema.
+- /result yêu cầu STUDENT sở hữu cả Session và Document. Kiểm tra danh tính và role trong DB trước khi xử lý body theo §7.1. Không nhận danh tính người chấm, người học, quyền công bố hay cờ khóa từ client. Demo vẫn mặc định STUDENT khi thiếu x-demo-role.
+- :id là UUID của Session. Phiên không tồn tại, ngoài phạm vi hoặc chưa COMPLETED đều trả 404 SESSION_NOT_FOUND. Danh sách bỏ qua các phiên này. GET không body, không ghi dữ liệu. Không nhận query. PUT và POST dùng JSON object UTF-8, giới hạn 128 KiB. Áp dụng quy tắc header, UUID, UTC, khóa duy nhất, không ép kiểu và no-store của §7.1. Chỉ nhận và trả các khóa nêu dưới đây.
+- Mọi lần ghi gửi revision là số nguyên không âm của hồ sơ vừa đọc. Trong cùng transaction, khóa Session, kiểm tra lại quyền, trạng thái, người chấm và revision, ghi nguyên tử rồi mới trả 200. Mỗi lần thành công tăng revision hồ sơ đúng một và đặt updated_at theo giờ server. Không sửa sharedState hoặc revision của §7.7. GET đọc trên cùng snapshot.
+
+### 8.2. DTO và bất biến
+
+Mọi khóa bắt buộc và khác null trừ khi ghi rõ. Ký hiệu ? sau tên khóa nghĩa là có thể bỏ khóa. Các nhóm cộng thêm được trải trực tiếp như §7.2.
+
+| DTO | Cấu trúc |
+|---|---|
+| Identity | id UUID, name chuỗi còn nội dung sau trim |
+| Assessment | session_id trùng :id, scorer_type đúng loại bên dưới, dimensions, overall_feedback chuỗi như §4.5. Chỉ Final cho phép thêm override_reason? kiểu chuỗi |
+| dimensions | Đúng D1, D2, D3, D4, D5. Mỗi mục chỉ có score (số nguyên 1–4 hoặc chuỗi NE-O, NE-V), evidence_turns (mảng có thể rỗng gồm các turn_index nguyên dương tồn tại trong transcript phiên này), rationale (chuỗi) |
+| IndependentDraft | dimensions và overall_feedback như trên, cho phép score null ở từng mục. Vẫn phải gửi đủ năm mục |
+| LecturerDraft | comment và override_reason đều là chuỗi, mặc định rỗng |
+| Summary | SessionSummary §7.2 với status COMPLETED và ended_at khác null, cộng thesis_title (chuỗi), student (Identity), review_status, independent_locked (boolean), revision |
+| ReviewRecord | session_id, review_status, revision, updated_at (timestamp hoặc null), draft (LecturerDraft), independent_draft? (IndependentDraft), independent (Independent hoặc null), independent_locked, review_reason (chuỗi hoặc null), final_post_hitl (Final hoặc null), lecturer (Identity hoặc null), approved_at (timestamp hoặc null) |
+
+Hồ sơ mới có review_status PENDING, revision 0, independent_locked false, draft mặc định, bỏ independent_draft và đặt các trường nullable của ReviewRecord bằng null. Hai trạng thái còn lại là NEEDS_REVIEW và APPROVED. Chỉ khi duyệt mới điền lecturer, approved_at và final_post_hitl. Trạng thái duyệt tách biệt với status của Session.
+
+Mỗi loại có tối đa một Assessment theo (sessionId, scorerType). AI là AI_PRE_HITL do backend lưu khóa ngay khi nhận kết quả hợp lệ. Independent là LECTURER_INDEPENDENT của người chấm. Final là FINAL_POST_HITL tạo và khóa lúc duyệt. Không sửa, xóa, mở khóa hoặc ghi đè bất kỳ bộ điểm đã khóa nào. Nháp không phải bộ điểm thứ tư.
+
+Chỉ cho giảng viên xem AI sau khi commit khóa, khi independentLocked và isLocked của Independent đều true, Independent hợp lệ và đúng người chấm. Trước đó không lộ điểm, nhận xét, bằng chứng đánh giá, chênh lệch hay tình trạng có AI qua bất kỳ DTO hoặc lỗi nào. Không trả dữ liệu đánh giá theo lượt trong transcript. Không suy ra quyền xem AI từ trạng thái review.
+
+### 8.3. GET /api/lecturer/sessions
+
+Trả 200 với object có sessions là Summary[] theo ended_at giảm dần, cùng thời điểm xếp session_id tăng dần. Không có phiên trả {"sessions":[]}. Không trả transcript hoặc bộ điểm.
+
+### 8.4. GET /api/lecturer/sessions/:id
+
+Trả 200 với DTO Get §7.5 (current_turn_id null, giữ cả lượt cuối chưa trả lời) cộng thesis_title, student như Summary, ai_public luôn false, ai_pre_hitl và review (ReviewRecord). ai_pre_hitl là AI hợp lệ đã khóa nếu đủ quyền xem và có dữ liệu, còn lại null. Không gọi AI.
+
+### 8.5. PUT /api/lecturer/sessions/:id/draft
+
+Body gồm revision và ít nhất một trong draft (LecturerDraft), independent_draft (IndependentDraft), independent (Independent đầy đủ). Không gửi đồng thời hai dạng independent. Thay toàn bộ từng nhóm được gửi, giữ nhóm bị bỏ qua. Lưu independent_draft đặt independent về null, lưu independent bỏ independent_draft. Sau khóa chỉ cho sửa draft. Vi phạm trả 409 INDEPENDENT_ALREADY_LOCKED và không lưu phần nào. Trả 200 với ReviewRecord.
+
+### 8.6. POST /api/lecturer/sessions/:id/lock
+
+Body gồm revision và assessment? (Independent). Nếu thiếu assessment, dùng independent đầy đủ đã lưu. Không tự chuyển nháp thiếu điểm thành điểm chính thức. Thiếu bộ đầy đủ trả 409 INDEPENDENT_REQUIRED. Khóa lặp trả 409 INDEPENDENT_ALREADY_LOCKED. Ghi Independent với raterId từ xác thực, isLocked true, đặt independentLocked true và bỏ independent_draft trong cùng transaction. Không cần AI để khóa. Trả 200 với ReviewRecord, không kèm AI.
+
+### 8.7. GET /api/lecturer/sessions/:id/comparison
+
+Kiểm tra khóa trước khi kiểm tra AI. Chưa khóa trả 409 INDEPENDENT_NOT_LOCKED. Thiếu AI trả 409 AI_ASSESSMENT_UNAVAILABLE. Trả 200 với session_id, revision, independent (Independent đã khóa), ai_pre_hitl (AI đã khóa) và final_post_hitl (Final sau duyệt, trước đó null). Đối chiếu theo từng D1–D5, không quy đổi NE thành số.
+
+### 8.8. POST /api/lecturer/sessions/:id/review
+
+| Body | Chuyển trạng thái |
+|---|---|
+| {"revision":0,"action":"REQUEST_REVIEW","reason":"Kiểm tra lại lượt 2"} | PENDING sang NEEDS_REVIEW. reason là chuỗi bắt buộc, lưu sau trim, rỗng lưu null |
+| {"revision":1,"action":"RESUME"} | NEEDS_REVIEW về PENDING, đặt review_reason về null |
+
+Revision trong ví dụ chỉ minh họa. Sai trạng thái nguồn trả 409 INVALID_REVIEW_TRANSITION. Trả 200 với ReviewRecord. Cả hai thao tác giữ nguyên điểm, nháp và khóa. NEEDS_REVIEW vẫn cho lưu nháp, khóa và đối chiếu theo các điều kiện trên.
+
+### 8.9. POST /api/lecturer/sessions/:id/approve
+
+Body gồm revision và final (Final đầy đủ). Chỉ duyệt từ PENDING. NEEDS_REVIEW trả 409 REVIEW_RESUME_REQUIRED. Áp dụng cùng kiểm tra khóa và AI như §8.7. So sánh trực tiếp score từng mục với AI đã lưu. Nếu bất kỳ mục nào khác, kể cả đổi giữa NE-O và NE-V, final.override_reason phải còn nội dung sau trim, nếu thiếu trả 400 OVERRIDE_REASON_REQUIRED. Chỉ sửa lời nhận xét, rationale hoặc evidence_turns không bắt buộc lý do. Không lấy lý do từ draft.
+
+Ghi Final với raterId của giảng viên, đặt hitlApproved true, review_status APPROVED, lecturer từ DB và approved_at theo giờ server trong cùng transaction. Trả 200 với ReviewRecord. Từ đây mọi PUT và POST của §8 kể cả duyệt lại trả 409 REVIEW_ALREADY_APPROVED cho người chấm có quyền.
+
+### 8.10. GET /api/sessions/:id/result
+
+Sau kiểm tra sở hữu, nếu chưa duyệt trả 404 RESULT_NOT_PUBLISHED, không trả hồ sơ chờ. Chỉ trả 200 khi hitlApproved true, review_status APPROVED và có Final hợp lệ đã khóa cùng người duyệt và thời điểm duyệt. Response chỉ gồm các trường sau.
+
+| Khóa | Giá trị |
+|---|---|
+| session_id, thesis_title, student_name | UUID phiên, tiêu đề và tên sinh viên dạng chuỗi |
+| started_at, ended_at, turn_count | Hai timestamp và số nguyên đếm tất cả lượt như §7.5 |
+| review_status, ai_visible, ai_pre_hitl | APPROVED, false, null |
+| published | Object gồm assessment (chỉ session_id, scorer_type FINAL_POST_HITL, dimensions, overall_feedback), lecturer_name (chuỗi), approved_at (timestamp) |
+
+Dựng response theo danh sách trên. Không trả override_reason, Independent, nội dung AI, nháp, review_reason, định danh người chấm hay transcript.
+
+### 8.11. Lỗi và đối soát
+
+Dùng đúng envelope §7.9 gồm error.code và error.message dạng chuỗi. Dùng lại mã và thông báo §7.9 cho 400 INVALID_SESSION_ID, INVALID_JSON, INVALID_REQUEST (kể cả revision thiếu, sai kiểu hoặc tổ hợp khóa sai), UNEXPECTED_FIELD, 401 INVALID_USER, 403 NOT_AUTHORIZED, 404 SESSION_NOT_FOUND, 413 REQUEST_TOO_LARGE, 415 UNSUPPORTED_CONTENT_TYPE, 500 INTERNAL_ERROR, SESSION_COMMIT_UNKNOWN và 503 SERVICE_UNAVAILABLE.
+
+| HTTP | error.code | error.message |
+|---:|---|---|
+| 400 | INVALID_DRAFT | Invalid review draft. |
+| 400 | INVALID_ASSESSMENT | Invalid assessment. |
+| 400 | INVALID_REVIEW_ACTION | Invalid review action or reason. |
+| 400 | OVERRIDE_REASON_REQUIRED | A score change requires an override reason. |
+| 404 | RESULT_NOT_PUBLISHED | Result not published. |
+| 409 | REVIEW_CONFLICT | Review has changed. Reload the session. |
+| 409 | INDEPENDENT_REQUIRED | A complete independent assessment is required. |
+| 409 | INDEPENDENT_ALREADY_LOCKED | Independent assessment is already locked. |
+| 409 | INDEPENDENT_NOT_LOCKED | Lock the independent assessment first. |
+| 409 | AI_ASSESSMENT_UNAVAILABLE | AI assessment is not available. |
+| 409 | INVALID_REVIEW_TRANSITION | Invalid review status transition. |
+| 409 | REVIEW_RESUME_REQUIRED | Resume the review before approval. |
+| 409 | REVIEW_ALREADY_APPROVED | Review is already approved. |
+
+Nháp sai dùng INVALID_DRAFT. Independent hoặc Final do client gửi sai, kể cả sai phiên, loại điểm hoặc lượt dẫn chứng, dùng INVALID_ASSESSMENT. Action hoặc reason không hợp lệ dùng INVALID_REVIEW_ACTION. Sau kiểm tra quyền và trạng thái đã duyệt, revision cũ trả REVIEW_CONFLICT. Dữ liệu lưu sai cấu trúc hoặc cờ khóa, duyệt không nhất quán trả INTERNAL_ERROR, không xuất điểm. Không tự retry PUT hoặc POST. Khi xung đột hoặc chưa rõ commit, giữ nháp tại client và đọc lại §8.4 trước khi ghi tiếp.
+
+### 8.12. Blocker tích hợp AI và lưu hồ sơ
+
+- Manual End §7.6 ghi job PENDING cùng transaction kết thúc phiên AI hợp lệ có câu trả lời và chưa có AI_PRE_HITL. Sau commit, worker chuyển job sang RUNNING, tăng attempt và gửi riêng các lượt đã trả lời tới POST /assessment/evaluate ngoài transaction. Chỉ attempt hiện hành còn lease được ghi điểm đã khóa và SUCCEEDED trong cùng transaction. Lỗi không đảo ngược End. Không gọi AI từ GET hoặc dựng điểm giả.
+- FAILED chỉ tự chạy lại khi có next_retry_at đến hạn. Worker chỉ tự đặt lịch cho phản hồi giới hạn tần suất HTTP 429 không có dấu hiệu kết quả chưa rõ, tối đa ba lần gọi tính cả lần đầu. Timeout, mất kết nối, hết lease hoặc chưa rõ commit cần đối soát. Trạng thái job là nội bộ. Khi thiếu AI vẫn chấm độc lập được, chặn comparison và approve theo §8.7.
+- Migration D7.2 bổ sung ai_assessment_jobs và hitl_reviews, không tự gán người chấm hoặc dựng hồ sơ cho dữ liệu cũ. Cần kiểm chứng migration trên PostgreSQL và tích hợp dịch vụ §4.5 trước triển khai. §4.5 chưa quy định telemetry và phiên bản model. Chỉ lưu log thực nhận hợp lệ. Không dùng sharedState hoặc localStorage làm nguồn xác nhận quyền, khóa hoặc duyệt.

@@ -188,18 +188,18 @@ test('checkHealth sends GET /health and returns true only on 200 status=ok', asy
   }
 });
 
-test('AI_SERVICE_INGEST_TIMEOUT_MS resolves default 300000, valid env, explicit override, and rejects invalid values', async t => {
+test('AI_SERVICE_INGEST_TIMEOUT_MS resolves default 600000, valid env, explicit override, and rejects invalid values', async t => {
   const prev = process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
   t.after(() => {
     if (prev === undefined) delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
     else process.env.AI_SERVICE_INGEST_TIMEOUT_MS = prev;
   });
 
-  // Default 300000 when unset or blank
+  // Default 600000 when unset or blank
   delete process.env.AI_SERVICE_INGEST_TIMEOUT_MS;
-  assert.equal(DEFAULT_INGEST_TIMEOUT_MS, 300_000);
-  assert.equal(resolveIngestTimeoutMs(), 300_000);
-  assert.equal(resolveIngestTimeoutMs(undefined, '   '), 300_000);
+  assert.equal(DEFAULT_INGEST_TIMEOUT_MS, 600_000);
+  assert.equal(resolveIngestTimeoutMs(), 600_000);
+  assert.equal(resolveIngestTimeoutMs(undefined, '   '), 600_000);
 
   // Valid env value
   process.env.AI_SERVICE_INGEST_TIMEOUT_MS = '420000';

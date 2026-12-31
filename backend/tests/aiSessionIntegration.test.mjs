@@ -5,6 +5,8 @@ import { AiQuestionProvider } from '../dist/providers/aiQuestionProvider.js';
 import { MockQuestionProvider } from '../dist/providers/mockQuestionProvider.js';
 import { createOpeningProvider, resolveQuestionProvider } from '../dist/providers/providerResolver.js';
 import { createSessionService } from '../dist/services/sessionService.js';
+import { createAssessmentService } from '../dist/services/assessmentService.js';
+import { createAssessmentApiClient } from '../dist/clients/assessmentApiClient.js';
 import {
   deduplicateTechLogs,
   buildTechnicalLogRows,
@@ -204,10 +206,55 @@ function createMemoryDb(hooks = {}) {
   let sessions = new Map();
   let turns = new Map();
   let technicalLogs = new Map();
+  const jobs = new Map();
+  const scores = [];
   let clock = Date.parse('2026-12-29T01:00:00.000Z');
   const nextDate = () => new Date((clock += 1000));
 
   const tx = {
+    assessment: {
+      async findUnique() { return scores[0] ?? null; },
+      async create({ data }) {
+        assert.equal(scores.length, 0);
+        scores.push(data);
+        if (hooks.failAssessmentWrite) throw new Error('assessment write failed');
+      },
+    },
+    aiAssessmentJob: {
+      async createMany({ data }) {
+        for (const { sessionId } of data) {
+          assert.ok(!jobs.has(sessionId));
+          jobs.set(sessionId, { sessionId, status: 'PENDING', attempt: 0 });
+        }
+      },
+      async updateManyAndReturn({ where, data }) {
+        const job = jobs.get(where.sessionId);
+        if (!job || !where.OR.some(w => job.status === w.status &&
+            (!w.nextRetryAt || (job.nextRetryAt && job.nextRetryAt <= w.nextRetryAt.lte)))) return [];
+        assert.equal(data.nextRetryAt, null);
+        assert.ok(data.leaseExpiresAt instanceof Date);
+        Object.assign(job, data, { attempt: job.attempt + data.attempt.increment });
+        return [structuredClone(job)];
+      },
+      async findFirst({ where }) {
+        const job = jobs.get(where.sessionId);
+        return job.status === where.status && job.attempt === where.attempt &&
+          job.leaseExpiresAt > where.leaseExpiresAt.gt ? job : null;
+      },
+      async updateMany({ where, data }) {
+        if (!where.sessionId) {
+          for (const job of jobs.values()) {
+            if (job.status === where.status && job.leaseExpiresAt <= where.leaseExpiresAt.lte) Object.assign(job,data);
+          }
+          return;
+        }
+        const job = await this.findFirst({ where });
+        if (!job) return { count: 0 };
+        Object.assign(job, data);
+        return { count: 1 };
+      },
+      async findMany() { return [...jobs.values()].filter(j => j.status === 'PENDING'); },
+    },
     async $queryRaw(strings, ...values) {
       const sql = strings.join(' ');
       if (sql.includes('FROM users')) {
@@ -241,6 +288,10 @@ function createMemoryDb(hooks = {}) {
       },
     },
     defenseSession: {
+      async findUnique({ where }) {
+        return { ...sessions.get(where.id), document: { userId }, assessments: scores,
+          turns: [...turns.values()].filter(t => t.sessionId === where.id) };
+      },
       async create({ data }) {
         const row = {
           id: data.id,
@@ -357,16 +408,20 @@ function createMemoryDb(hooks = {}) {
 
   return {
     users,
+    jobs, scores,
     documents,
     get sessions() { return sessions; },
     get turns() { return turns; },
     get technicalLogs() { return technicalLogs; },
     db: {
+      aiAssessmentJob: tx.aiAssessmentJob,
       $transaction(fn) {
         const run = async () => {
           const snapSessions = structuredClone(sessions);
           const snapTurns = structuredClone(turns);
           const snapLogs = structuredClone(technicalLogs);
+          const snapJobs = structuredClone(jobs);
+          const scoreCount = scores.length;
           try {
             const result = await fn(tx);
             if (hooks.afterCommitError) {
@@ -379,6 +434,9 @@ function createMemoryDb(hooks = {}) {
               sessions = snapSessions;
               turns = snapTurns;
               technicalLogs = snapLogs;
+              scores.length = scoreCount;
+              for (const key of jobs.keys()) if (!snapJobs.has(key)) jobs.delete(key);
+              for (const [key, value] of snapJobs) Object.assign(jobs.get(key), value);
             }
             throw err;
           }
@@ -398,7 +456,7 @@ test('DEFENSE_PROVIDER selects MOCK by default, AI when configured, and rejects 
   assert.throws(() => createOpeningProvider('INVALID_MODE'), err => err instanceof SessionError && err.code === 'INTERNAL_ERROR');
 });
 
-test('AI session full lifecycle: Create, Submit, Restart Recovery, GET, Manual End, citations & telemetry', async () => {
+test('AI session full lifecycle: Create, Submit, Restart Recovery, GET, Manual End, citations & telemetry', async t => {
   const mem = createMemoryDb();
   const httpCalls = [];
   const telemetry = [];
@@ -576,6 +634,125 @@ test('AI session full lifecycle: Create, Submit, Restart Recovery, GET, Manual E
   const ended2 = await service2.end(created.session_id, {}, actor);
   assert.equal(ended2.ended_at, ended1.ended_at);
   assert.equal(mem.sessions.get(created.session_id).sharedState.revision, 4);
+  const id = created.session_id;
+  assert.equal(mem.jobs.get(id).status, 'PENDING');
+  const result = {
+    session_id: id, scorer_type: 'AI_PRE_HITL', overall_feedback: 'OK',
+    dimensions: Object.fromEntries(['D1','D2','D3','D4','D5'].map(k =>
+      [k, { score: 3, evidence_turns: [1,2], rationale: 'OK' }])),
+  };
+  function fixture(fetch, timeoutMs, hooks) {
+    const copy = createMemoryDb(hooks);
+    copy.sessions.set(id, structuredClone(mem.sessions.get(id)));
+    for (const [key, turn] of mem.turns) copy.turns.set(key, structuredClone(turn));
+    const job = structuredClone(mem.jobs.get(id));
+    copy.jobs.set(id, job);
+    const client = createAssessmentApiClient({ baseUrl: 'http://ai.invalid', fetch, timeoutMs });
+    return { copy, job, worker: createAssessmentService({ db: copy.db, client }) };
+  }
+
+  await t.test('one claim, answered turns only, real logs and immutable AI', async () => {
+    const calls = [];
+    const log = { phase: 'ASSESSMENT', model_name: 'mock-model', call_id: call1Id,
+      attempt: 1, status: 'SUCCESS', error_code: null, input_tokens: 12, output_tokens: 5, latency_ms: 9 };
+    const { copy, worker, job } = fixture(async (url, options) => {
+      calls.push([url,options.method,JSON.parse(options.body)]);
+      return Response.json({ ...result, tech_logs: [log] });
+    });
+    await Promise.all([worker.run(id), worker.run(id)]);
+    await worker.run(id);
+    assert.deepEqual(calls, [['http://ai.invalid/assessment/evaluate','POST',{
+      session_id: id, thesis_id: thesisId, transcript: got.turns.slice(0,2).map(turn => ({
+        turn_index: turn.turn_index, agent_role: turn.agent_role,
+        question: turn.raw_ai_question, answer: turn.student_answer,
+      })),
+    }]]);
+    assert.equal(job.status, 'SUCCEEDED');
+    assert.equal(job.attempt, 1);
+    assert.equal(copy.scores.length, 1);
+    assert.equal(copy.scores[0].isLocked, true);
+    assert.equal(copy.scores[0].scorerType, 'AI_PRE_HITL');
+    assert.equal(copy.technicalLogs.get(call1Id).resultUsed, true);
+    assert.equal(copy.technicalLogs.get(call1Id).turnIndex, null);
+  });
+
+  await t.test('reject wrong UUID, scorer, rubric and unanswered evidence', async () => {
+    for (const mutate of [
+      v => v.session_id = thesisId, v => v.session_id = 'invalid',
+      v => v.scorer_type = 'FINAL_POST_HITL', v => delete v.dimensions.D5,
+      v => v.dimensions.D1.score = '3', v => v.dimensions.D1.evidence_turns = [3],
+    ]) {
+      const bad = structuredClone(result);
+      mutate(bad);
+      const { copy, worker, job } = fixture(async () => Response.json(bad));
+      await worker.recover();
+      assert.equal(job.lastErrorCode, 'INVALID_RESPONSE');
+      assert.equal(copy.sessions.get(id).status, 'COMPLETED');
+      assert.equal(copy.scores.length + copy.technicalLogs.size, 0);
+    }
+  });
+
+  await t.test('timeout and expired leases are quarantined', async () => {
+    let calls = 0;
+    const { worker, job, copy } = fixture((_, { signal }) => new Promise((resolve, reject) => {
+      calls++;
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }), 10);
+    await worker.run(id);
+    assert.equal(job.lastErrorCode, 'TIMEOUT');
+    await worker.run(id);
+    Object.assign(job, { status: 'RUNNING', leaseExpiresAt: new Date(0) });
+    await worker.recover();
+    assert.equal(job.lastErrorCode, 'LEASE_EXPIRED');
+    assert.equal(job.nextRetryAt, null);
+    assert.equal(calls, 1);
+    assert.equal(copy.scores.length, 0);
+  });
+
+  await t.test('ambiguous 429 never schedules a blind retry', async () => {
+    for (const payload of ['bad json', '{"tech_logs":[{"error_code":"LLM_TIMEOUT"}]}',
+      '{"error":{"code":"LLM_TIMEOUT"}}']) {
+      const { worker, job } = fixture(async () => new Response(payload, { status: 429 }));
+      await worker.run(id);
+      assert.equal(job.status, 'FAILED');
+      assert.equal(job.nextRetryAt, null);
+      assert.equal(job.lastErrorCode, 'AMBIGUOUS_RATE_LIMIT');
+    }
+  });
+
+  await t.test('retry due rate limit directly from FAILED and clear retry date', async () => {
+    let calls = 0;
+    const { worker, job, copy } = fixture(async () =>
+      ++calls === 1 ? Response.json({}, { status: 429 }) : Response.json(result));
+    await worker.run(id);
+    assert.equal(job.status, 'FAILED');
+    await worker.run(id);
+    assert.equal(calls, 1);
+    job.nextRetryAt = new Date(0);
+    await worker.run(id);
+    assert.equal(job.status, 'SUCCEEDED');
+    assert.equal(job.attempt, 2);
+    assert.equal(job.nextRetryAt, null);
+    assert.equal(copy.technicalLogs.size, 0);
+  });
+
+  await t.test('assessment write failure rolls back success and preserves End', async () => {
+    const { worker, copy, job } = fixture(async () => Response.json(result), 1000, { failAssessmentWrite: true });
+    await worker.run(id);
+    assert.equal(job.status, 'FAILED');
+    assert.equal(copy.scores.length, 0);
+    assert.equal(copy.sessions.get(id).status, 'COMPLETED');
+  });
+
+  await t.test('late response cannot write for another attempt', async () => {
+    const { worker, copy, job } = fixture(async () => {
+      job.attempt++;
+      return Response.json(result);
+    });
+    await worker.run(id);
+    assert.equal(job.status, 'RUNNING');
+    assert.equal(copy.scores.length, 0);
+  });
 });
 
 test('AI Create rejects UPLOADED document, missing DomainContext, and foreign owner before calling AI', async () => {
@@ -789,6 +966,8 @@ test('MOCK regression: persisted MOCK session stays MOCK even when DEFENSE_PROVI
   assert.equal(aiCalled, false);
   assert.match(sub.next_turn.raw_ai_question, /^\[DEMO\] /);
   assert.deepEqual(sub.next_turn.evidence_chunks, []);
+  await mixedService.end(created.session_id, {}, actor);
+  assert.equal(mem.jobs.size, 0);
   // D3.2.3: MOCK keeps answerAssessment=null and writes 0 technical_logs
   for (const turn of mem.turns.values()) {
     assert.equal(turn.answerAssessment, null);

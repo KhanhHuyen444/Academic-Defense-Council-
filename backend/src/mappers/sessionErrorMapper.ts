@@ -3,6 +3,19 @@ import { AccessError, type MappedApiError } from '../types/apiError.js';
 import { SessionError, type SessionErrorCode } from '../types/sessionError.js';
 
 const catalog: Record<SessionErrorCode, readonly [number, string]> = {
+  RESULT_NOT_PUBLISHED: [404, 'Result not published.'],
+  INVALID_DRAFT: [400, 'Invalid review draft.'],
+  INVALID_ASSESSMENT: [400, 'Invalid assessment.'],
+  INVALID_REVIEW_ACTION: [400, 'Invalid review action or reason.'],
+  OVERRIDE_REASON_REQUIRED: [400, 'A score change requires an override reason.'],
+  REVIEW_CONFLICT: [409, 'Review has changed. Reload the session.'],
+  INDEPENDENT_REQUIRED: [409, 'A complete independent assessment is required.'],
+  INDEPENDENT_ALREADY_LOCKED: [409, 'Independent assessment is already locked.'],
+  INDEPENDENT_NOT_LOCKED: [409, 'Lock the independent assessment first.'],
+  AI_ASSESSMENT_UNAVAILABLE: [409, 'AI assessment is not available.'],
+  INVALID_REVIEW_TRANSITION: [409, 'Invalid review status transition.'],
+  REVIEW_RESUME_REQUIRED: [409, 'Resume the review before approval.'],
+  REVIEW_ALREADY_APPROVED: [409, 'Review is already approved.'],
   INVALID_REQUEST: [400, 'Invalid request.'],
   INVALID_JSON: [400, 'Invalid JSON request.'],
   INVALID_THESIS_ID: [400, 'Invalid thesis identifier.'],

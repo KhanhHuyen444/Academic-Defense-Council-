@@ -22,7 +22,7 @@ const parse = json({
   },
 });
 
-const sessionJson: RequestHandler = (req, res, next) => {
+export const sessionJson: RequestHandler = (req, res, next) => {
   const type = req.get('Content-Type') ?? '';
   if (!/^application\/json\s*(?:;|$)/i.test(type) ||
       /;\s*charset\s*=/i.test(type) && !/;\s*charset\s*=\s*(?:"utf-8"|utf-8)\s*(?:;|$)/i.test(type)) {
@@ -46,7 +46,7 @@ const sessionJson: RequestHandler = (req, res, next) => {
   });
 };
 
-const noConditionalGet: RequestHandler = (req, _res, next) => {
+export const noConditionalGet: RequestHandler = (req, _res, next) => {
   delete req.headers['if-none-match'];
   delete req.headers['if-modified-since'];
   next();
@@ -60,6 +60,7 @@ export function createSessionRouter({ service }: SessionOptions = {}) {
   router.post('/', sessionJson, controller.createSession);
   router.post('/:sessionId/turns', sessionJson, controller.submitTurn);
   router.post('/:sessionId/end', sessionJson, controller.endSession);
+  router.get('/:sessionId/result', noConditionalGet, controller.getResult);
   router.get('/:sessionId', noConditionalGet, controller.getSession);
   router.use(sessionErrorMiddleware);
   return router;
