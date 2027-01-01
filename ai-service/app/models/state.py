@@ -120,13 +120,20 @@ class AnswerClassificationOutput(BaseModel):
         return cleaned
 
 
+LLMPhase = Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION", "ASSESSMENT_EVALUATION"]
+
+
 class TechnicalLogRecord(BaseModel):
     call_id: str
     model_name: str
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
+    provider: Optional[str] = Field(default=None, exclude=True)
+    total_tokens: Optional[int] = Field(default=None, exclude=True)
+    prompt_version: Optional[str] = Field(default=None, exclude=True)
+    rubric_version: Optional[str] = Field(default=None, exclude=True)
     latency_ms: int = Field(ge=0)
-    phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"]
+    phase: LLMPhase
     attempt: int = Field(ge=1)
     status: Literal["SUCCESS", "FAILED"]
     error_code: Optional[str] = None

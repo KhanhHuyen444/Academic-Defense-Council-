@@ -17,6 +17,9 @@ from app.rag.router import (
     rag_api_exception_response,
     router as rag_router,
 )
+from app.assessment.dependencies import install_assessment_sources
+from app.assessment.postgres_reader import PostgresProjectionReader
+from app.assessment.router import router as assessment_router
 
 load_ai_service_env()
 
@@ -52,6 +55,15 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
 
 app.include_router(rag_router)
 app.include_router(defense_router)
+app.include_router(assessment_router)
+
+if os.getenv("DATABASE_URL", "").strip():
+    install_assessment_sources(
+        app,
+        PostgresProjectionReader(),
+        preview_v1=True,
+        direct_pre_hitl=True,
+    )
 
 
 @app.get("/health")
