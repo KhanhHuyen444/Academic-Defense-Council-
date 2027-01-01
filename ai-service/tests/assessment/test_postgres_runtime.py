@@ -98,50 +98,67 @@ class PostgresRuntimeAssessmentTests(unittest.TestCase):
             elif hasattr(app.state, attr):
                 delattr(app.state, attr)
 
-    def _build_cursor(self, *, found: bool = True, cited: bool = True):
+    def _verified_shared_state(self):
+        return {
+            "schema_version": 1,
+            "catalog": {
+                "version": "catalog-session-v1",
+                "thesis_id": str(self.thesis_id),
+                "elements": list(self.orig_inputs.catalog.elements),
+            },
+        }
+
+    def _build_cursor(
+        self,
+        *,
+        found: bool = True,
+        cited: bool = True,
+        shared_state: object = "DEFAULT",
+        custom_citations: list | None = None,
+        chunk_rows: list | None = None,
+    ):
         if not found:
             return _FakeCursor([None])
         domain_ctx = {
             "key_objectives": list(self.orig_inputs.catalog.elements),
         }
+        resolved_shared_state = self._verified_shared_state() if shared_state == "DEFAULT" else shared_state
         session_row = (
             str(self.session_id),
             str(self.thesis_id),
             "COMPLETED",
             self.ended_at,
+            resolved_shared_state,
             domain_ctx,
             self.doc_created,
         )
         t1, t2 = self.req.transcript[0], self.req.transcript[1]
+        if custom_citations is not None:
+            t2_citations = custom_citations
+        elif cited:
+            t2_citations = [
+                {
+                    "chunk_id": str(self.chunk.chunk_id),
+                    "page_number": self.chunk.page_number,
+                    "snippet": self.chunk.content[:24],
+                }
+            ]
+        else:
+            t2_citations = []
+
         turn_rows = [
-            (
-                str(self.turn1_id),
-                1,
-                t1.agent_role,
-                "OPENING",
-                t1.question,
-                t1.answer,
-                [],
-            ),
-            (
-                str(self.turn2_id),
-                2,
-                t2.agent_role,
-                "PROBE",
-                t2.question,
-                t2.answer,
-                [{"chunk_id": str(self.chunk.chunk_id), "page_number": self.chunk.page_number, "snippet": "s"}]
-                if cited
-                else [],
-            ),
+            (str(self.turn1_id), 1, t1.agent_role, "OPENING", t1.question, t1.answer, []),
+            (str(self.turn2_id), 2, t2.agent_role, "PROBE", t2.question, t2.answer, t2_citations),
             # Unanswered turn (NULL) and whitespace-only turn MUST be excluded
             (str(self.turn3_id), 3, "CRITICAL_REVIEWER", "CLARIFY", "Q3?", None, []),
             (str(self.turn4_id), 4, "CRITICAL_REVIEWER", "MOVE_ON", "Q4?", "   \t\n ", []),
         ]
-        chunk_rows = [
-            (str(self.chunk.chunk_id), self.chunk.page_number, self.chunk.content),
-        ]
-        return _FakeCursor([session_row, turn_rows, chunk_rows])
+        resolved_chunks = (
+            chunk_rows
+            if chunk_rows is not None
+            else [(str(self.chunk.chunk_id), self.chunk.page_number, self.chunk.content)]
+        )
+        return _FakeCursor([session_row, turn_rows, resolved_chunks])
 
     def test_postgres_reader_projects_answered_turns_and_excludes_null_or_whitespace(self):
         cursor = self._build_cursor(found=True, cited=True)
@@ -153,7 +170,8 @@ class PostgresRuntimeAssessmentTests(unittest.TestCase):
         self.assertEqual(inputs.session.pending_turn_indices, ())
         self.assertEqual(len(inputs.actions), 2)
         self.assertEqual(inputs.catalog_locked_before_session, True)
-        self.assertEqual(inputs.catalog_version, inputs.catalog.version)
+        self.assertEqual(inputs.catalog_version, "catalog-session-v1")
+        self.assertEqual(inputs.catalog.version, "catalog-session-v1")
         self.assertEqual(inputs.citation_links, ((2, self.chunk.chunk_id),))
         self.assertEqual(inputs.chunks[0].chunk_id, self.chunk.chunk_id)
         chunk_sql, chunk_params = cursor.queries[2]
@@ -170,6 +188,107 @@ class PostgresRuntimeAssessmentTests(unittest.TestCase):
         self.assertEqual(inputs.sources[0].turn_indices, ())
         self.assertEqual(inputs.citation_links, ())
         self.assertEqual(inputs.catalog.chunk_ids, (self.chunk.chunk_id,))
+
+    def test_d6_1_rejects_invalid_or_missing_citations_without_fallback(self):
+        # Missing cited chunk in DB -> MUST fail-closed (no fallback to LIMIT 4!)
+        cursor_missing = self._build_cursor(found=True, cited=True, chunk_rows=[])
+        with self.assertRaises(ValueError):
+            PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor_missing)).read(
+                session_id=self.session_id, thesis_id=self.thesis_id
+            )
+        # Only 3 queries (session, turns, cited chunks) — never a 4th fallback query
+        self.assertEqual(len(cursor_missing.queries), 3)
+
+        # Page number mismatch -> MUST reject
+        cursor_bad_page = self._build_cursor(
+            found=True,
+            custom_citations=[
+                {
+                    "chunk_id": str(self.chunk.chunk_id),
+                    "page_number": self.chunk.page_number + 99,
+                    "snippet": self.chunk.content[:24],
+                }
+            ],
+        )
+        with self.assertRaises(ValueError):
+            PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor_bad_page)).read(
+                session_id=self.session_id, thesis_id=self.thesis_id
+            )
+
+        # Snippet not present in chunk content -> MUST reject
+        cursor_bad_snippet = self._build_cursor(
+            found=True,
+            custom_citations=[
+                {
+                    "chunk_id": str(self.chunk.chunk_id),
+                    "page_number": self.chunk.page_number,
+                    "snippet": "FABRICATED_SNIPPET_NOT_IN_CHUNK",
+                }
+            ],
+        )
+        with self.assertRaises(ValueError):
+            PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor_bad_snippet)).read(
+                session_id=self.session_id, thesis_id=self.thesis_id
+            )
+
+        # Malformed citation missing required fields -> MUST reject
+        cursor_malformed = self._build_cursor(
+            found=True,
+            custom_citations=[{"chunk_id": str(self.chunk.chunk_id)}],
+        )
+        with self.assertRaises(ValueError):
+            PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor_malformed)).read(
+                session_id=self.session_id, thesis_id=self.thesis_id
+            )
+
+    def test_d6_2_unverified_catalog_without_session_snapshot_blocks_official_output(self):
+        # No catalog snapshot in shared_state -> catalog_locked_before_session must be False
+        cursor = self._build_cursor(found=True, cited=True, shared_state=None)
+        reader = PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor))
+        projection = reader.read(session_id=self.session_id, thesis_id=self.thesis_id)
+        self.assertIs(projection.inputs.catalog_locked_before_session, False)
+
+        # And POST /assessment/evaluate must withhold (500) without calling LLM
+        cursor_http = self._build_cursor(found=True, cited=True, shared_state={"schema_version": 1})
+        reader_http = PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor_http))
+        install_assessment_sources(app, reader_http, preview_v1=True, direct_pre_hitl=True)
+        generate = Mock()
+        with (
+            patch.dict(os.environ, LLM_PROVIDER="gemini", LLM_MODEL="fixture-model", LLM_API_KEY="fixture-secret"),
+            patch("app.adapters.llm_adapter.load_ai_service_env"),
+            patch.object(
+                GeminiAdapter,
+                "_build_client",
+                return_value=SimpleNamespace(models=SimpleNamespace(generate_content=generate)),
+            ),
+            TestClient(app) as client,
+        ):
+            res = client.post("/assessment/evaluate", json=self.req.model_dump(mode="json"))
+        self.assertEqual(res.status_code, 500)
+        generate.assert_not_called()
+
+    def test_d6_3_rate_limit_returns_http_429_with_llm_rate_limit_code_without_secret(self):
+        cursor = self._build_cursor(found=True, cited=True)
+        reader = PostgresProjectionReader(connect_fn=lambda: _FakeConn(cursor))
+        install_assessment_sources(app, reader, preview_v1=True, direct_pre_hitl=True)
+        rate_limited = Mock(side_effect=LLMTransientError("SECRET_GEMINI_KEY_LEAK", error_code="LLM_RATE_LIMIT"))
+        with (
+            patch.dict(os.environ, LLM_PROVIDER="gemini", LLM_MODEL="fixture-model", LLM_API_KEY="fixture-secret"),
+            patch("app.adapters.llm_adapter.load_ai_service_env"),
+            patch.object(
+                GeminiAdapter,
+                "_build_client",
+                return_value=SimpleNamespace(models=SimpleNamespace(generate_content=rate_limited)),
+            ),
+            TestClient(app) as client,
+        ):
+            res = client.post("/assessment/evaluate", json=self.req.model_dump(mode="json"))
+        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        body = res.json()
+        self.assertEqual(body["error"]["code"], "LLM_RATE_LIMIT")
+        self.assertNotIn("SECRET_GEMINI_KEY_LEAK", res.text)
+        self.assertNotIn("fixture-secret", res.text)
 
     def test_evaluate_returns_200_matching_backend_d7_contract(self):
         cursor = self._build_cursor(found=True, cited=True)
@@ -196,7 +315,6 @@ class PostgresRuntimeAssessmentTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers["cache-control"], "no-store")
         body = res.json()
-        # Exact Backend assessmentApiClient.ts contract keys
         self.assertEqual(set(body.keys()), {"session_id", "scorer_type", "dimensions", "overall_feedback"})
         self.assertEqual(body["session_id"], str(self.session_id))
         self.assertEqual(body["scorer_type"], "AI_PRE_HITL")
