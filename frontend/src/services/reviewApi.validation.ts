@@ -116,14 +116,18 @@ export function record(v: unknown, id: string, allowed?: TurnBound): v is Review
     : v.lecturer === null && v.approved_at === null && v.final_post_hitl === null
 }
 
-export function detail(v: unknown, id: string): v is LecturerDetail {
-  if (!shape(v, base + ' current_turn_id turns ai_public ai_pre_hitl review') || !completed(v) ||
-    !session(v, id) || v.current_turn_id !== null || v.ai_public !== false || !transcript(v.turns)) return false
-  const answered = new Set(
-    v.turns
+export function answeredTurnIndices(turns: readonly { turn_index: number; student_answer?: string | null }[]): Set<number> {
+  return new Set(
+    turns
       .filter(t => typeof t.student_answer === 'string' && t.student_answer.trim().length > 0)
       .map(t => t.turn_index),
   )
+}
+
+export function detail(v: unknown, id: string): v is LecturerDetail {
+  if (!shape(v, base + ' current_turn_id turns ai_public ai_pre_hitl review') || !completed(v) ||
+    !session(v, id) || v.current_turn_id !== null || v.ai_public !== false || !transcript(v.turns)) return false
+  const answered = answeredTurnIndices(v.turns)
   if (!record(v.review, id, answered)) return false
   if (v.ai_pre_hitl === null) return v.review.review_status !== 'APPROVED'
   return v.review.independent_locked && answered.size > 0 && validAI(v.ai_pre_hitl, id, answered)
@@ -142,12 +146,12 @@ export function comparison(v: unknown, id: string): v is Comparison {
 }
 
 // Reject private keys at every level, including final.override_reason.
-export function result(v: unknown, id: string): v is PublishedResult {
+export function result(v: unknown, id: string, allowed?: TurnBound): v is PublishedResult {
   return shape(v, 'session_id thesis_title student_name started_at ended_at turn_count review_status ai_visible ai_pre_hitl published')
     && session(v, id) && text(v.thesis_title) && text(v.student_name) && dates(v) && positive(v.turn_count)
     && v.review_status === 'APPROVED' && v.ai_visible === false && v.ai_pre_hitl === null
     && shape(v.published, 'assessment lecturer_name approved_at') && name(v.published.lecturer_name)
-    && time(v.published.approved_at) && assessment(v.published.assessment, id, final, v.turn_count, true)
+    && time(v.published.approved_at) && assessment(v.published.assessment, id, final, allowed ?? v.turn_count, true)
 }
 
 export function encode(action: keyof Mutations, id: string, v: unknown) {

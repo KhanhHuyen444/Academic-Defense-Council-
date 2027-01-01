@@ -32,7 +32,8 @@ function validDimensions(scores: unknown, s: ReviewSession, allowMissing: boolea
     return shape(d, ['score', 'evidence_turns', 'rationale']) &&
       ((allowMissing && d.score === null) || scoreOptions.some(score => score === d.score)) &&
       typeof d.rationale === 'string' && Array.isArray(d.evidence_turns) &&
-      d.evidence_turns.every(i => s.turns.some(t => t.turn_index === i))
+      d.evidence_turns.every(i => s.turns.some(t => t.turn_index === i)) &&
+      new Set(d.evidence_turns).size === d.evidence_turns.length
   })
 }
 

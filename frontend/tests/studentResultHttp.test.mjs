@@ -274,3 +274,37 @@ test('student · session switch and role switch abort pending results', async t 
   assert.equal(await official(page).count(),0)
   assert.equal(calls.length,6)
 })
+
+test('student · rejects published evidence_turns referencing unanswered, whitespace-only, or duplicate turns', async t => {
+  const { page, server, open } = await setup(t)
+  // fixture(0, true) has turn 1 answered, turn 2 answered, turn 3 unanswered
+  server.detail = fixture(0, true)
+  server.detail.review.final_post_hitl.dimensions.D1.evidence_turns = [3]
+  await open()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await official(page).count(), 0)
+
+  // Whitespace-only turn 2 must also be rejected when cited in evidence_turns
+  server.detail = fixture(0, true)
+  server.detail.turns[1] = { ...server.detail.turns[1], student_answer: '   \t\n ' }
+  server.detail.review.final_post_hitl.dimensions.D1.evidence_turns = [2]
+  await open()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await official(page).count(), 0)
+
+  // Duplicate turn_index within a single dimension must be rejected
+  server.detail = fixture(0, true)
+  server.detail.review.final_post_hitl.dimensions.D1.evidence_turns = [1, 1]
+  await open()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await official(page).count(), 0)
+
+  // Sharing the same answered turn across D1..D5 remains valid and preserves turn_count (3)
+  server.detail = fixture(0, true)
+  for (const k of ['D1', 'D2', 'D3', 'D4', 'D5']) {
+    server.detail.review.final_post_hitl.dimensions[k].evidence_turns = [1]
+  }
+  await open()
+  await official(page).waitFor()
+  assert.match(await page.locator('main').innerText(), /3 lượt phản biện/)
+})
