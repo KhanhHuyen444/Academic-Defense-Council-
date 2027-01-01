@@ -220,3 +220,45 @@ test('lock without AI, missing or invalid AI blocks approval, wording change all
   state.row.assessments.push(ai);
   assert.equal((await call('approve',{ revision: 1, final: score(3,'FINAL_POST_HITL') })).review_status,'APPROVED');
 });
+
+test('rejects unanswered turns as evidence_turns', async t => {
+  const { call, state } = await fixture(t);
+  state.row.turns.push(
+    { id: randomUUID(), sessionId: id, turnIndex: 2, agentRole: 'METHOD_AGENT', strategy: 'PROBE',
+      inputMode: 'CHAT', evidenceChunks: [], rawAiQuestion: 'Q2', studentAnswer: null,
+      answerAssessment: null, createdAt: new Date(2) },
+  );
+  const withEvidence = (base, turns) => ({
+    ...base,
+    dimensions: { ...base.dimensions, D1: { ...base.dimensions.D1, evidence_turns: turns } },
+  });
+  const partialBase = { dimensions: dimensions(null), overall_feedback: '' };
+
+  assert.equal(await call('draft',{ revision: 0, independent_draft: withEvidence(partialBase, [2]) }),'400 INVALID_DRAFT');
+  assert.equal(await call('draft',{ revision: 0, independent: withEvidence(score(2), [2]) }),'400 INVALID_ASSESSMENT');
+  assert.equal(await call('lock',{ revision: 0, assessment: withEvidence(score(3), [2]) }),'400 INVALID_ASSESSMENT');
+
+  const locked = await call('lock',{ revision: 0, assessment: score(3) });
+  assert.equal(locked.independent_locked,true);
+  assert.equal(await call('approve',{ revision: 1, final: withEvidence(score(3,'FINAL_POST_HITL'), [2]) }),'400 INVALID_ASSESSMENT');
+  assert.equal((await call('approve',{ revision: 1, final: score(3,'FINAL_POST_HITL') })).review_status,'APPROVED');
+});
+
+test('rejects duplicate evidence_turns within a dimension while allowing shared turns across dimensions', async t => {
+  const { call } = await fixture(t);
+  const withDup = base => ({
+    ...base,
+    dimensions: { ...base.dimensions, D1: { ...base.dimensions.D1, evidence_turns: [1, 1] } },
+  });
+  const partialBase = { dimensions: dimensions(null), overall_feedback: '' };
+
+  assert.equal(await call('draft',{ revision: 0, independent_draft: withDup(partialBase) }),'400 INVALID_DRAFT');
+  assert.equal(await call('draft',{ revision: 0, independent: withDup(score(2)) }),'400 INVALID_ASSESSMENT');
+  assert.equal(await call('lock',{ revision: 0, assessment: withDup(score(3)) }),'400 INVALID_ASSESSMENT');
+
+  // Same turn_index across different dimensions (D1..D5 all using [1]) remains valid
+  const locked = await call('lock',{ revision: 0, assessment: score(3) });
+  assert.equal(locked.independent_locked,true);
+  assert.equal(await call('approve',{ revision: 1, final: withDup(score(3,'FINAL_POST_HITL')) }),'400 INVALID_ASSESSMENT');
+  assert.equal((await call('approve',{ revision: 1, final: score(3,'FINAL_POST_HITL') })).review_status,'APPROVED');
+});

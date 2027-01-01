@@ -29,7 +29,8 @@ function validDimensions(v: unknown, turns: Set<number>, partial: boolean) {
     const item = v[k];
     return shape(item, ['score','evidence_turns','rationale']) && text(item.rationale) &&
       ((partial && item.score === null) || [1,2,3,4,'NE-O','NE-V'].some(s => item.score === s)) &&
-      Array.isArray(item.evidence_turns) && item.evidence_turns.every(i => turns.has(i));
+      Array.isArray(item.evidence_turns) && item.evidence_turns.every(i => turns.has(i)) &&
+      new Set(item.evidence_turns).size === item.evidence_turns.length;
   });
 }
 

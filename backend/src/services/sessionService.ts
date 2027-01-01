@@ -444,7 +444,8 @@ export function createSessionService({
       } });
       validateSessionState(saved.sharedState, { ...saved, turns: row.turns }, 'END');
       // Durable outbox. Workers can only see this job after the End commit.
-      if (endedSharedState?.provider.mode === 'AI' && row.turns.some(t => t.studentAnswer !== null) &&
+      if (endedSharedState?.provider.mode === 'AI' &&
+          row.turns.some(t => t.studentAnswer !== null && t.studentAnswer.trim().length > 0) &&
           !await tx.assessment.findUnique({
             where: { sessionId_scorerType: { sessionId: id, scorerType: 'AI_PRE_HITL' } },
             select: { id: true },
@@ -507,13 +508,18 @@ export function createSessionService({
       });
       check(final?.isLocked && final.raterId === review.lecturerId);
       const turns = await tx.defenseTurn.findMany({
-        where: { sessionId: id }, select: { turnIndex: true }, orderBy: { turnIndex: 'asc' },
+        where: { sessionId: id }, select: { turnIndex: true, studentAnswer: true }, orderBy: { turnIndex: 'asc' },
       });
       check(turns.length && turns.every((turn, index) => turn.turnIndex === index + 1));
+      const answeredTurns = new Set(
+        turns
+          .filter(t => t.studentAnswer !== null && t.studentAnswer.trim().length > 0)
+          .map(t => t.turnIndex),
+      );
       const published = assessment({
         session_id: final.sessionId, scorer_type: final.scorerType,
         dimensions: final.dimensionsJson, overall_feedback: final.overallFeedback,
-      }, id, 'FINAL_POST_HITL', new Set(turns.map(t => t.turnIndex)), true);
+      }, id, 'FINAL_POST_HITL', answeredTurns, true);
       const { started_at, ended_at } = mapEndSession(row);
       return {
         session_id: id, thesis_title: row.document.title, student_name: row.user.fullName,

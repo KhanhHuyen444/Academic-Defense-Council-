@@ -53,7 +53,8 @@ function validDimensions(v: unknown, indices: Set<number>): v is Dimensions {
     const d = v[k];
     return exact(d, ['score','evidence_turns','rationale']) &&
       [1,2,3,4,'NE-O','NE-V'].some(score => score === d.score) && text(d.rationale) &&
-      Array.isArray(d.evidence_turns) && d.evidence_turns.every(i => positive(i) && indices.has(i));
+      Array.isArray(d.evidence_turns) && d.evidence_turns.every(i => positive(i) && indices.has(i)) &&
+      new Set(d.evidence_turns).size === d.evidence_turns.length;
   });
 }
 

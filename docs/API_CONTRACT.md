@@ -702,7 +702,7 @@ Mọi khóa bắt buộc và khác null trừ khi ghi rõ. Ký hiệu ? sau tên
 |---|---|
 | Identity | id UUID, name chuỗi còn nội dung sau trim |
 | Assessment | session_id trùng :id, scorer_type đúng loại bên dưới, dimensions, overall_feedback chuỗi như §4.5. Chỉ Final cho phép thêm override_reason? kiểu chuỗi |
-| dimensions | Đúng D1, D2, D3, D4, D5. Mỗi mục chỉ có score (số nguyên 1–4 hoặc chuỗi NE-O, NE-V), evidence_turns (mảng có thể rỗng gồm các turn_index nguyên dương tồn tại trong transcript phiên này), rationale (chuỗi) |
+| dimensions | Đúng D1, D2, D3, D4, D5. Mỗi mục chỉ có score (số nguyên 1–4 hoặc chuỗi NE-O, NE-V), evidence_turns (mảng có thể rỗng gồm các turn_index nguyên dương không trùng lặp trong cùng một tiêu chí của các lượt đã có câu trả lời hợp lệ — `student_answer` khác null và còn nội dung sau `trim()` — trong transcript phiên này; cùng một turn_index được phép xuất hiện ở các tiêu chí khác nhau), rationale (chuỗi) |
 | IndependentDraft | dimensions và overall_feedback như trên, cho phép score null ở từng mục. Vẫn phải gửi đủ năm mục |
 | LecturerDraft | comment và override_reason đều là chuỗi, mặc định rỗng |
 | Summary | SessionSummary §7.2 với status COMPLETED và ended_at khác null, cộng thesis_title (chuỗi), student (Identity), review_status, independent_locked (boolean), revision |
@@ -782,10 +782,10 @@ Dùng đúng envelope §7.9 gồm error.code và error.message dạng chuỗi. D
 | 409 | REVIEW_RESUME_REQUIRED | Resume the review before approval. |
 | 409 | REVIEW_ALREADY_APPROVED | Review is already approved. |
 
-Nháp sai dùng INVALID_DRAFT. Independent hoặc Final do client gửi sai, kể cả sai phiên, loại điểm hoặc lượt dẫn chứng, dùng INVALID_ASSESSMENT. Action hoặc reason không hợp lệ dùng INVALID_REVIEW_ACTION. Sau kiểm tra quyền và trạng thái đã duyệt, revision cũ trả REVIEW_CONFLICT. Dữ liệu lưu sai cấu trúc hoặc cờ khóa, duyệt không nhất quán trả INTERNAL_ERROR, không xuất điểm. Không tự retry PUT hoặc POST. Khi xung đột hoặc chưa rõ commit, giữ nháp tại client và đọc lại §8.4 trước khi ghi tiếp.
+Nháp sai dùng INVALID_DRAFT (kể cả khi `independent_draft` chọn lượt chưa trả lời hoặc chỉ có khoảng trắng làm `evidence_turns`). Independent hoặc Final do client gửi sai, kể cả sai phiên, loại điểm hoặc lượt dẫn chứng chưa có câu trả lời hợp lệ, dùng INVALID_ASSESSMENT. Action hoặc reason không hợp lệ dùng INVALID_REVIEW_ACTION. Sau kiểm tra quyền và trạng thái đã duyệt, revision cũ trả REVIEW_CONFLICT. Dữ liệu lưu sai cấu trúc hoặc cờ khóa, duyệt không nhất quán trả INTERNAL_ERROR, không xuất điểm. Không tự retry PUT hoặc POST. Khi xung đột hoặc chưa rõ commit, giữ nháp tại client và đọc lại §8.4 trước khi ghi tiếp.
 
 ### 8.12. Blocker tích hợp AI và lưu hồ sơ
 
-- Manual End §7.6 ghi job PENDING cùng transaction kết thúc phiên AI hợp lệ có câu trả lời và chưa có AI_PRE_HITL. Sau commit, worker chuyển job sang RUNNING, tăng attempt và gửi riêng các lượt đã trả lời tới POST /assessment/evaluate ngoài transaction. Chỉ attempt hiện hành còn lease được ghi điểm đã khóa và SUCCEEDED trong cùng transaction. Lỗi không đảo ngược End. Không gọi AI từ GET hoặc dựng điểm giả.
+- Manual End §7.6 ghi job PENDING cùng transaction kết thúc phiên AI hợp lệ có ít nhất một lượt đã trả lời (`student_answer` khác null và còn nội dung sau `trim()`) và chưa có AI_PRE_HITL. Sau commit, worker chuyển job sang RUNNING, tăng attempt và gửi riêng các lượt đã trả lời tới POST /assessment/evaluate ngoài transaction. Chỉ attempt hiện hành còn lease được ghi điểm đã khóa và SUCCEEDED trong cùng transaction. Lỗi không đảo ngược End. Không gọi AI từ GET hoặc dựng điểm giả.
 - FAILED chỉ tự chạy lại khi có next_retry_at đến hạn. Worker chỉ tự đặt lịch cho phản hồi giới hạn tần suất HTTP 429 không có dấu hiệu kết quả chưa rõ, tối đa ba lần gọi tính cả lần đầu. Timeout, mất kết nối, hết lease hoặc chưa rõ commit cần đối soát. Trạng thái job là nội bộ. Khi thiếu AI vẫn chấm độc lập được, chặn comparison và approve theo §8.7.
 - Migration D7.2 bổ sung ai_assessment_jobs và hitl_reviews, không tự gán người chấm hoặc dựng hồ sơ cho dữ liệu cũ. Cần kiểm chứng migration trên PostgreSQL và tích hợp dịch vụ §4.5 trước triển khai. §4.5 chưa quy định telemetry và phiên bản model. Chỉ lưu log thực nhận hợp lệ. Không dùng sharedState hoặc localStorage làm nguồn xác nhận quyền, khóa hoặc duyệt.

@@ -6,6 +6,10 @@ import {
   DEFAULT_INGEST_TIMEOUT_MS,
   resolveIngestTimeoutMs,
 } from '../dist/clients/aiServiceClient.js';
+import {
+  AssessmentError,
+  createAssessmentApiClient,
+} from '../dist/clients/assessmentApiClient.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
@@ -233,4 +237,42 @@ test('AI_SERVICE_INGEST_TIMEOUT_MS resolves default 600000, valid env, explicit 
   for (const badExplicit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
     assert.throws(() => resolveIngestTimeoutMs(badExplicit), fails('CONFIGURATION_ERROR'));
   }
+});
+
+test('assessmentApiClient rejects duplicate evidence_turns within a dimension while allowing shared turns across dimensions', async () => {
+  const req = {
+    session_id: id,
+    thesis_id: other,
+    transcript: [{ turn_index: 1, agent_role: 'RESEARCH_AGENT', question: 'Q1', answer: 'A1' }],
+  };
+  const makeDims = d1Turns => Object.fromEntries(
+    ['D1', 'D2', 'D3', 'D4', 'D5'].map(k => [
+      k,
+      { score: 3, evidence_turns: k === 'D1' ? d1Turns : [1], rationale: 'OK' },
+    ]),
+  );
+  const body = d1Turns => ({
+    session_id: id,
+    scorer_type: 'AI_PRE_HITL',
+    dimensions: makeDims(d1Turns),
+    overall_feedback: 'Good',
+  });
+
+  const dupClient = createAssessmentApiClient({
+    baseUrl: 'http://example.invalid',
+    fetch: async () => response(body([1, 1])),
+  });
+  await assert.rejects(
+    dupClient.evaluate(req),
+    err => err instanceof AssessmentError && err.code === 'INVALID_RESPONSE',
+  );
+
+  // Same turn_index across different dimensions (D1..D5 all using [1]) remains valid
+  const okClient = createAssessmentApiClient({
+    baseUrl: 'http://example.invalid',
+    fetch: async () => response(body([1])),
+  });
+  const result = await okClient.evaluate(req);
+  assert.deepEqual(result.dimensions.D1.evidence_turns, [1]);
+  assert.deepEqual(result.dimensions.D2.evidence_turns, [1]);
 });

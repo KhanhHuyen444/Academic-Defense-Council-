@@ -56,7 +56,11 @@ async function load(tx: Tx, id: string, owner: Identity) {
   check(s && accessible(s, owner.id), 'SESSION_NOT_FOUND');
   const base = summary(s);
   const transcript = mapGetSession(s);
-  const turns = new Set(transcript.turns.map(t => t.turn_index));
+  const turns = new Set(
+    s.turns
+      .filter(t => t.studentAnswer !== null && t.studentAnswer.trim().length > 0)
+      .map(t => t.turnIndex),
+  );
   const r = s.hitlReview;
   const i = s.assessments.find(a => a.scorerType === 'LECTURER_INDEPENDENT');
   const f = s.assessments.find(a => a.scorerType === 'FINAL_POST_HITL');
@@ -94,9 +98,8 @@ async function readAI(tx: Tx, ctx: Context, required: boolean) {
     return null;
   }
   check(ai.isLocked && ai.scorerType === 'AI_PRE_HITL' && ai.raterId === null);
-  const answered = transcript.turns.filter(t => t.student_answer !== undefined);
-  check(answered.length);
-  return storedScore(ai, sessionId, new Set(answered.map(t => t.turn_index)));
+  check(ctx.turns.size);
+  return storedScore(ai, sessionId, ctx.turns);
 }
 
 async function mutate(tx: Tx, ctx: Context, owner: Identity, action: Mutation, input: unknown) {
