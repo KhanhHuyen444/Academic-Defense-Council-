@@ -44,12 +44,19 @@ export interface MockSessionEnvelope {
   state: SessionEnvelopeState;
 }
 
+export interface SessionCatalogSnapshot {
+  version: string;
+  thesis_id: string;
+  elements: string[];
+}
+
 export interface AiSessionEnvelope {
   schema_version: 1;
   provider: AiProviderProvenance;
   revision: number;
   state: SessionEnvelopeState;
   state_snapshot: DefenseStateSnapshot;
+  catalog?: SessionCatalogSnapshot;
 }
 
 export type SessionEnvelope = MockSessionEnvelope | AiSessionEnvelope;

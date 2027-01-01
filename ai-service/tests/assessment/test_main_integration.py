@@ -179,10 +179,16 @@ class MainAssessmentTests(unittest.TestCase):
         self.assertFalse(self.adapter.calls)
 
     def test_provider_and_semantic_failures(self):
-        for output in (LLMTimeoutError("fixture"), LLMTransientError("fixture", error_code="LLM_RATE_LIMIT"),
-                       "{", "{}", json.dumps({"score": 9})):
+        cases = (
+            (LLMTimeoutError("fixture"), 500),
+            (LLMTransientError("fixture", error_code="LLM_RATE_LIMIT"), 429),
+            ("{", 500),
+            ("{}", 500),
+            (json.dumps({"score": 9}), 500),
+        )
+        for output, expected_status in cases:
             self.adapter.output = output
-            self.assertEqual(self.post().status_code, 500)
+            self.assertEqual(self.post().status_code, expected_status)
         self.assertEqual(len(self.adapter.calls), 5)
 
     def test_invalid_citation_and_changed_transcript_withheld(self):

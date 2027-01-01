@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma } from '@prisma/client';
 import {
@@ -13,7 +13,7 @@ import type { AuthUser } from '../middleware/authMiddleware.js';
 import { mapCreateSession, mapEndSession, mapGetSession, mapListSessions, mapSubmitTurn } from '../mappers/sessionMapper.js';
 import { createOpeningProvider, resolveQuestionProvider } from '../providers/providerResolver.js';
 import { requestQuestion, type Question } from '../providers/questionProvider.js';
-import type { ProviderProvenance, SessionEnvelope } from '../types/session.js';
+import type { ProviderProvenance, SessionCatalogSnapshot, SessionEnvelope } from '../types/session.js';
 import { SessionError, SessionMetadataError } from '../types/sessionError.js';
 import { readDomainContext } from '../utils/domainContextValidation.js';
 import { validateSessionState } from '../utils/sessionStateValidation.js';
@@ -26,6 +26,35 @@ import {
 } from './technicalLogPersistence.js';
 
 type Tx = Prisma.TransactionClient;
+
+const DEFAULT_CATALOG_ELEMENTS = [
+  'Mục tiêu và phạm vi nghiên cứu',
+  'Phương pháp nghiên cứu và dữ liệu thực nghiệm',
+  'Kết quả, giới hạn và đóng góp của đề tài',
+];
+
+function buildInitialCatalogSnapshot(thesisId: string, domainContext?: DomainContextDto): SessionCatalogSnapshot {
+  const items: string[] = [];
+  if (domainContext) {
+    for (const obj of domainContext.key_objectives ?? []) {
+      const trimmed = typeof obj === 'string' ? obj.trim() : '';
+      if (trimmed && !items.includes(trimmed)) items.push(trimmed);
+    }
+    for (const field of [domainContext.topic, domainContext.methodology]) {
+      const trimmed = typeof field === 'string' ? field.trim() : '';
+      if (trimmed && !items.includes(trimmed)) items.push(trimmed);
+    }
+  }
+  const elements = items.length > 0 ? items : [...DEFAULT_CATALOG_ELEMENTS];
+  const hash = createHash('sha256');
+  hash.update(thesisId.toLowerCase());
+  for (const el of elements) hash.update('\n' + el);
+  return {
+    version: `catalog-${hash.digest('hex').slice(0, 16)}`,
+    thesis_id: thesisId.toLowerCase(),
+    elements,
+  };
+}
 
 export interface TurnTelemetryEvent {
   sessionId: string;
@@ -222,6 +251,7 @@ export function createSessionService({
           revision: 1,
           state: { session_id: id, thesis_id: thesisId, condition: 'C', turn_index: 1, current_turn_id: turnId },
           state_snapshot: question.state_snapshot!,
+          catalog: buildInitialCatalogSnapshot(thesisId, domainContext),
         }
       : {
           schema_version: 1,
@@ -350,6 +380,7 @@ export function createSessionService({
               revision: state.revision + 1,
               state: { ...state.state, turn_index: index + 1, current_turn_id: nextId },
               state_snapshot: question.state_snapshot!,
+              ...('catalog' in state && state.catalog && { catalog: state.catalog }),
             }
           : {
               schema_version: 1,
@@ -430,6 +461,7 @@ export function createSessionService({
                 revision: envelope.revision + 1,
                 state: { ...envelope.state, current_turn_id: null },
                 state_snapshot: envelope.state_snapshot,
+                ...(envelope.catalog && { catalog: envelope.catalog }),
               }
             : {
                 schema_version: 1,

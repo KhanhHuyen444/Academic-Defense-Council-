@@ -10,13 +10,23 @@ function ready(now: Date): Prisma.AiAssessmentJobWhereInput {
 }
 
 export function createAssessmentService({
-  db = prisma, client = createAssessmentApiClient(), now = () => new Date(),
+  db = prisma,
+  client,
+  now = () => new Date(),
+  checkReadiness,
 }: {
   db?: Pick<PrismaClient, 'aiAssessmentJob' | '$transaction'>;
-  client?: ReturnType<typeof createAssessmentApiClient>;
+  client?: Pick<ReturnType<typeof createAssessmentApiClient>, 'evaluate'> &
+    Partial<Pick<ReturnType<typeof createAssessmentApiClient>, 'checkHealth'>>;
   now?: () => Date;
+  checkReadiness?: () => Promise<boolean>;
 } = {}) {
+  const defaultClient = !client;
+  const api = client ?? createAssessmentApiClient();
+  const isReady = checkReadiness ?? (defaultClient && api.checkHealth ? () => api.checkHealth!() : undefined);
+
   async function run(sessionId: string) {
+    if (isReady && !(await isReady())) return;
     const start = now();
     const [claim] = await db.aiAssessmentJob.updateManyAndReturn({
       where: { sessionId, ...ready(start) },
@@ -45,12 +55,12 @@ export function createAssessmentService({
           validateSessionState(row.sharedState, row, 'END')?.provider.mode !== 'AI') {
         throw new AssessmentError('INELIGIBLE_SESSION');
       }
-      const transcript = row.turns.flatMap(t => t.studentAnswer === null ? [] : [{
+      const transcript = row.turns.flatMap(t => t.studentAnswer === null || t.studentAnswer.trim() === '' ? [] : [{
         turn_index: t.turnIndex, agent_role: t.agentRole, question: t.rawAiQuestion, answer: t.studentAnswer,
       }]);
       if (!transcript.length) throw new AssessmentError('NO_ANSWERS');
       if (!await db.aiAssessmentJob.findFirst({ where: current(), select: { sessionId: true } })) return;
-      const result = await client.evaluate({ session_id: row.id, thesis_id: row.thesisId, transcript });
+      const result = await api.evaluate({ session_id: row.id, thesis_id: row.thesisId, transcript });
       logs = result.logs;
       await db.$transaction(async tx => {
         // The conditional update locks the job. No SUCCEEDED state is visible until all inserts commit.
@@ -93,6 +103,8 @@ export function createAssessmentService({
       where: ready(time), orderBy: [{ updatedAt: 'asc' }, { sessionId: 'asc' }],
       select: { sessionId: true }, take: 4,
     });
+    if (!batch.length) return;
+    if (isReady && !(await isReady())) return;
     await Promise.all(batch.map(({ sessionId }) => run(sessionId)));
   }
   return { run, recover };
