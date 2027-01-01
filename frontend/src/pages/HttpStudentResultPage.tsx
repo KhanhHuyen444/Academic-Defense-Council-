@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useRole } from '@/context/RoleContext'
 import { ApiError, createApi, type Transcript } from '@/services/api'
 import { createReviewApi, ReviewError, type PublishedResult } from '@/services/reviewApi'
-import { transcript, uuid } from '@/services/reviewApi.validation'
+import { answeredTurnIndices, result as validateResult, transcript, uuid } from '@/services/reviewApi.validation'
 import { SessionTranscript } from '@/features/review/components/SessionTranscript'
 import { FinalAssessment } from '@/features/review/components/FinalAssessment'
 import { formatDate } from '@/features/review/components/ReviewFolderList'
@@ -45,8 +45,10 @@ function Publication({ session, inspect }: { session: Transcript; inspect: (inde
       try {
         const result = await api.getResult(session.session_id, signal)
         if (signal.aborted) return
-        // Result validation bounds evidence to turn_count. The transcript is contiguous from one.
+        // Validate published evidence_turns against actual answered turns in the transcript.
+        const answered = answeredTurnIndices(session.turns)
         if (result.turn_count !== session.turns.length ||
+          !validateResult(result, session.session_id, answered) ||
           Date.parse(result.started_at) !== Date.parse(session.started_at) ||
           Date.parse(result.ended_at) !== Date.parse(session.ended_at ?? '')) {
           setState(failure(null))

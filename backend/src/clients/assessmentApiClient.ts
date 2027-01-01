@@ -89,11 +89,11 @@ export function createAssessmentApiClient(options: {
       const body: unknown = await response.json().catch(() => null);
       if (controller.signal.aborted) throw new AssessmentError('TIMEOUT');
       const logs = readLogs(object(body) ? body.tech_logs : undefined);
-      // Missing telemetry is allowed by §4.5. Discarded records or an unreadable
-      // body cannot establish that no earlier attempt completed or timed out.
+      // Missing telemetry is allowed by §4.5. Only an explicit error.code === 'LLM_RATE_LIMIT'
+      // with valid telemetry confirms a rate-limit rejection safe for bounded retry.
       if (response.status === 429 && (!object(body) ||
-          ('tech_logs' in body && (!Array.isArray(body.tech_logs) || body.tech_logs.length !== logs.length)) ||
-          ('error' in body && (!object(body.error) || body.error.code !== 'LLM_RATE_LIMIT')))) {
+          !object(body.error) || body.error.code !== 'LLM_RATE_LIMIT' ||
+          ('tech_logs' in body && (!Array.isArray(body.tech_logs) || body.tech_logs.length !== logs.length)))) {
         throw new AssessmentError('AMBIGUOUS_RATE_LIMIT', logs);
       }
       if (!response.ok) throw new AssessmentError('HTTP_' + response.status, logs);
@@ -110,5 +110,29 @@ export function createAssessmentApiClient(options: {
       throw new AssessmentError('NETWORK_ERROR');
     } finally { clearTimeout(timer); }
   }
-  return { evaluate };
+
+  async function checkHealth(timeoutMs = 3000): Promise<boolean> {
+    let url: URL;
+    try {
+      url = new URL(options.baseUrl ?? process.env.AI_SERVICE_URL ?? '');
+      if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash ||
+          url.username || url.password || !positive(timeoutMs)) return false;
+    } catch { return false; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await (options.fetch ?? globalThis.fetch)(
+        url.toString().replace(/\/+$/, '') + '/health', {
+          method: 'GET', redirect: 'manual', signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+      if (response.status !== 200) return false;
+      const body: unknown = await response.json().catch(() => null);
+      return object(body) && body.status === 'ok';
+    } catch {
+      return false;
+    } finally { clearTimeout(timer); }
+  }
+
+  return { evaluate, checkHealth };
 }

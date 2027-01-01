@@ -201,16 +201,32 @@ export function inspectEnvelope(raw: unknown): Inspection {
       state: { session_id, thesis_id, condition, turn_index, current_turn_id } } };
   }
 
-  // AI envelope: must carry state_snapshot alongside revision & state summary.
+  // AI envelope: must carry state_snapshot alongside revision & state summary, plus optional catalog snapshot.
   if (!Object.hasOwn(raw, 'state_snapshot')) return invalid;
   if (provider.version !== 'ai-defense-v1') return { kind: 'UNSUPPORTED_PROVIDER' };
-  if (!exact(raw, ['schema_version', 'provider', 'revision', 'state', 'state_snapshot']) ||
+  const hasCatalog = Object.hasOwn(raw, 'catalog');
+  const expectedKeys = hasCatalog
+    ? ['schema_version', 'provider', 'revision', 'state', 'state_snapshot', 'catalog']
+    : ['schema_version', 'provider', 'revision', 'state', 'state_snapshot'];
+  if (!exact(raw, expectedKeys) ||
       !exact(provider, ['mode', 'version']) || !positive(revision) || !isRecord(state) ||
       !exact(state, ['session_id', 'thesis_id', 'condition', 'turn_index', 'current_turn_id'])) return invalid;
   const { session_id, thesis_id, turn_index, current_turn_id } = state;
   const condition = Object.values(ExperimentCondition).find(c => c === state.condition);
   if (!condition || !isValidUuid(session_id) || !isValidUuid(thesis_id) ||
       !positive(turn_index) || !(current_turn_id === null || isValidUuid(current_turn_id))) return invalid;
+  let catalog: { version: string; thesis_id: string; elements: string[] } | undefined;
+  if (hasCatalog) {
+    const c = raw.catalog;
+    if (!isRecord(c) || !exact(c, ['version', 'thesis_id', 'elements']) ||
+        typeof c.version !== 'string' || !c.version.trim() ||
+        !isValidUuid(c.thesis_id) || c.thesis_id.toLowerCase() !== thesis_id.toLowerCase() ||
+        !Array.isArray(c.elements) || c.elements.length === 0 ||
+        !c.elements.every(el => typeof el === 'string' && el.trim().length > 0)) {
+      return invalid;
+    }
+    catalog = { version: c.version, thesis_id: c.thesis_id, elements: c.elements as string[] };
+  }
   const state_snapshot = inspectAiStateSnapshot(raw.state_snapshot);
   if (!state_snapshot) return invalid;
   if (
@@ -230,6 +246,7 @@ export function inspectEnvelope(raw: unknown): Inspection {
       provider: { mode: 'AI', version: 'ai-defense-v1' },
       state: { session_id, thesis_id, condition, turn_index, current_turn_id },
       state_snapshot,
+      ...(catalog && { catalog }),
     },
   };
 }

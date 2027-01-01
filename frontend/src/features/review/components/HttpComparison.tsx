@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ApiError } from '@/services/apiError'
 import type { Comparison, LecturerDetail } from '@/services/reviewApi'
+import { answeredTurnIndices } from '@/services/reviewApi.validation'
 import { matches, type Client } from '../useIndependentDraft'
 import { dimensions } from '../review.workflow'
 import { AIAssessment } from './AIAssessment'
@@ -48,7 +49,7 @@ export function HttpComparison({ api, detail, accept, inspect, decision, busy }:
           setResult({ detail, error: 'Phiên bản đối chiếu không khớp với hồ sơ.' })
           return
         }
-        const answered = new Set(detail.turns.filter(t => t.student_answer != null).map(t => t.turn_index))
+        const answered = answeredTurnIndices(detail.turns)
         if (!matches(data.independent, independent) ||
           (detail.ai_pre_hitl && !matches(data.ai_pre_hitl, detail.ai_pre_hitl)) ||
           (review.final_post_hitl ? !matches(data.final_post_hitl ?? undefined, review.final_post_hitl) ||

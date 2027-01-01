@@ -85,14 +85,31 @@ def get_evidence_source(request: Request) -> EvidenceSource | None:
     return getattr(request.app.state, "assessment_evidence", None)
 
 
+def get_publication_source(request: Request) -> PublicationSource | None:
+    return getattr(request.app.state, "assessment_publication", None)
+
+
+def allow_direct_pre_hitl(request: Request) -> bool:
+    """Runtime-only switch for direct AI_PRE_HITL emission when no PublicationSource override is set."""
+    if get_publication_source in request.app.dependency_overrides:
+        return False
+    return getattr(request.app.state, "assessment_direct_pre_hitl", False) is True
+
+
 def get_assessment_service(
     source: Annotated[EvidenceSource | None, Depends(get_evidence_source)],
+    direct_pre_hitl: Annotated[bool, Depends(allow_direct_pre_hitl)] = False,
 ) -> AssessmentService | None:
     # Do not initialize a provider for an unconfigured evidence source.
     if source is None:
         return None
     try:
-        return AssessmentService(get_llm_adapter())
+        # In direct runtime mode, disable Python-side retries so Node assessmentService
+        # coordinates the single bounded retry budget (max 3 attempts total).
+        adapter = get_llm_adapter()
+        if direct_pre_hitl and hasattr(adapter, "max_retries"):
+            adapter.max_retries = 0
+        return AssessmentService(adapter)
     except LLMConfigurationError:
         return None
 
@@ -102,20 +119,9 @@ def get_assessment_mode() -> Literal["independent", "calibration"]:
     return "independent"
 
 
-def get_publication_source(request: Request) -> PublicationSource | None:
-    return getattr(request.app.state, "assessment_publication", None)
-
-
 def enable_preview(request: Request) -> bool:
     """Application-only calibration switch. Never a request field."""
     return getattr(request.app.state, "assessment_preview", False) is True
-
-
-def allow_direct_pre_hitl(request: Request) -> bool:
-    """Runtime-only switch for direct AI_PRE_HITL emission when no PublicationSource override is set."""
-    if get_publication_source in request.app.dependency_overrides:
-        return False
-    return getattr(request.app.state, "assessment_direct_pre_hitl", False) is True
 
 
 def analyze_request(request: AssessmentRequest, source: EvidenceSource | None,

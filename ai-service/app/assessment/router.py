@@ -64,6 +64,12 @@ def evaluate(
     if result.status == "missing_transcript":
         raise RequestValidationError([{"loc": ("body", "transcript"), "type": "value_error",
                                        "msg": "Missing transcript"}])
+    if result.status == "adapter_rate_limit" or result.error_code == "LLM_RATE_LIMIT":
+        _log.info("Assessment rate limited: LLM_RATE_LIMIT")
+        return JSONResponse(
+            status_code=429,
+            content={"error": {"code": "LLM_RATE_LIMIT", "message": "Rate limit exceeded."}},
+        )
     if (result.status == "independent_preview"
             and result.feedback is not None and result.feedback.status == "complete"):
         if publication is None:
