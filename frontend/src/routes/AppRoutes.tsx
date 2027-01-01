@@ -4,9 +4,15 @@ import { EditorialPage } from '@/components/motion/EditorialMotion'
 import { useRole } from '@/context/RoleContext'
 import { DefensePage } from '@/pages/DefensePage'
 import { LecturerPage } from '@/pages/LecturerPage'
-import { ResultPage } from '@/pages/ResultPage'
+import { lazy, Suspense } from 'react'
 import { UploadPage } from '@/pages/UploadPage'
 import { VoiceTestPage } from '@/pages/VoiceTestPage'
+import { isHttpApiMode } from '@/services/api'
+
+// The practice page initializes its catalogue at import time.
+const ResultPage = lazy(isHttpApiMode()
+  ? () => import('@/pages/HttpStudentResultPage')
+  : async () => ({ default: (await import('@/pages/ResultPage')).ResultPage }))
 
 function NotFound() {
   const { role } = useRole()
@@ -35,7 +41,7 @@ export function AppRoutes() {
         <Route path="/" element={<UploadPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/defense/:sessionId" element={<DefensePage />} />
-        <Route path="/result" element={<ResultPage />} />
+        <Route path="/result" element={<Suspense fallback={<p role="status">Đang tải kết quả…</p>}><ResultPage /></Suspense>} />
         <Route path="/lecturer" element={<LecturerPage />} />
         <Route path="/voice-test" element={<VoiceTestPage />} />
         <Route path="*" element={<NotFound />} />

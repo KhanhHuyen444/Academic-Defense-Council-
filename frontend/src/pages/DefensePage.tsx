@@ -58,7 +58,7 @@ function Duration({ start, end }: { start: string; end: string | null }) {
 }
 
 function Session({ id }: { id: string }) {
-  const { session, pending, active, busy, error, draft, previous, voice, write, valid, edit } = useDefense(id)
+  const { session, pending, active, busy, error, draft, previous, voice, write, valid, edit, recovery, retry } = useDefense(id)
   const dialog = useRef<HTMLDialogElement>(null)
   const [handsFree, setHandsFree] = useState(false)
   const [interruptSignal, setInterruptSignal] = useState(0)
@@ -67,7 +67,7 @@ function Session({ id }: { id: string }) {
   const answeredCount = turns.filter(t => t.student_answer !== undefined).length
   const title = thesisTitle(session?.thesis_id) || 'Phiên phản biện'
   const count = [...draft.text].length
-  const effectiveHandsFree = handsFree && session?.status === 'ACTIVE'
+  const effectiveHandsFree = handsFree && session?.status === 'ACTIVE' && !recovery
 
   return (
     <div className="defense-room relative isolate mx-auto w-full max-w-6xl [overflow-wrap:anywhere]">
@@ -108,6 +108,7 @@ function Session({ id }: { id: string }) {
                 <button
                   type="button"
                   aria-pressed={handsFree}
+                  disabled={recovery}
                   onClick={() => setHandsFree(prev => !prev)}
                   title={
                     handsFree
@@ -204,6 +205,9 @@ function Session({ id }: { id: string }) {
                     <p className="mt-1 whitespace-pre-wrap">{previous}</p>
                   </details>
                 )}
+                {recovery && !busy && (
+                  <Button className={outline} onClick={() => void retry()}>Kiểm tra lại trạng thái</Button>
+                )}
                 <div className="flex items-baseline justify-between gap-1">
                   <label htmlFor="answer" className="text-xs font-semibold text-muted-foreground">
                     Câu trả lời
@@ -256,7 +260,9 @@ function Session({ id }: { id: string }) {
                 )}
                 <div className="flex flex-wrap items-center justify-end gap-3">
                   <div role="status" className="mr-auto text-xs leading-5 text-muted-foreground empty:hidden">
-                    {busy === 'submit'
+                    {busy === 'checking'
+                      ? 'Đang kiểm tra trạng thái phiên…'
+                      : busy === 'submit'
                       ? 'Đang chờ câu hỏi tiếp theo…'
                       : busy === 'end'
                         ? 'Đang kết thúc phiên…'
@@ -265,7 +271,7 @@ function Session({ id }: { id: string }) {
                           : !pending
                             ? 'Không có câu hỏi đang chờ.'
                             : draft.voice
-                              ? 'Đã thêm lời nói mô phỏng vào bản nháp.'
+                              ? isHttpApiMode() ? 'Đã thêm lời nói vào bản nháp.' : 'Đã thêm lời nói mô phỏng vào bản nháp.'
                               : null}
                   </div>
                 </div>
@@ -281,6 +287,9 @@ function Session({ id }: { id: string }) {
         </p>
       )}
 
+      {!session && error && recovery && (
+        <Button className={outline} onClick={() => void retry()}>Kiểm tra lại trạng thái</Button>
+      )}
       <div className="py-2 leading-none">{home}</div>
 
       <Dialog ref={dialog} aria-labelledby="end-title" aria-describedby="end-description">

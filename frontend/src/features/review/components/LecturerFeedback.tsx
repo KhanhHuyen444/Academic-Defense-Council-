@@ -12,7 +12,7 @@ import styles from '../review.module.css'
 type Store = ReturnType<typeof reviewStorage>
 type Session = NonNullable<ReturnType<Store['lecturer']>>
 type Scores = IndependentDraft['dimensions']
-function blank(): Scores['D1'] {
+export function blank(): Scores['D1'] {
   return { score: null, evidence_turns: [], rationale: '' }
 }
 
@@ -114,13 +114,7 @@ export function LecturerFeedback({ session, store, isDemo = false, postApproveAc
       <p className={styles.stepLabel}>Bước 3 · Đối chiếu AI &amp; Công bố nhận xét</p>
       <h2 id="feedback-title" tabIndex={-1}>Nhận xét của giảng viên</h2>
       <p>Nội dung ô <strong>Nhận xét dành cho sinh viên</strong> là nhận xét chính thức sẽ được công bố tới sinh viên sau khi bạn bấm <strong>Xác nhận kết quả</strong> (trước đó chỉ lưu bản nháp nội bộ).</p>
-      <label className={styles.editor}>Nhận xét dành cho sinh viên
-        <textarea rows={4} aria-describedby="student-feedback-hint" placeholder="Nhập nhận xét chính thức gửi tới sinh viên..."
-          value={draft.comment} onChange={e => update({ comment: e.target.value })} />
-      </label>
-      <p id="student-feedback-hint" className={styles.fieldHint}>
-        Sẽ hiển thị công khai trong phiếu kết quả của sinh viên sau khi xác nhận kết quả.
-      </p>
+      <FeedbackEditor comment={draft.comment} change={comment => update({ comment })} />
       <div className={styles.actions}>
         <span role="status">{state}</span>
         <Button className={styles.secondary} onClick={() => write({ type: 'draft', draft })}>Lưu nhận xét</Button>
@@ -197,4 +191,16 @@ export function LecturerFeedback({ session, store, isDemo = false, postApproveAc
       </div>
     </dialog>
   </div>
+}
+
+export function FeedbackEditor({ comment, change }: { comment: string; change: (value: string) => void }) {
+  return <>
+    <label className={styles.editor}>Nhận xét dành cho sinh viên
+      <textarea rows={4} aria-describedby="student-feedback-hint" placeholder="Nhập nhận xét chính thức gửi tới sinh viên..."
+        value={comment} onChange={e => change(e.target.value)} />
+    </label>
+    <p id="student-feedback-hint" className={styles.fieldHint}>
+      Sẽ hiển thị công khai trong phiếu kết quả của sinh viên sau khi xác nhận kết quả.
+    </p>
+  </>
 }

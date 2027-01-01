@@ -7,7 +7,8 @@ export function ApprovalStamp({ animate = false }: { animate?: boolean }) {
   return <span className={animate ? `${styles.stamp} ${styles.stampAnimate}` : styles.stamp}>ĐÃ DUYỆT</span>
 }
 
-export function FinalAssessment({ published, showComment = true, animateStamp = false, isDemo = false }: {
+export function FinalAssessment({ published, showComment = true, animateStamp = false, isDemo = false, inspect }: {
+  inspect?: (index: number) => void
   published: NonNullable<StudentReviewResult['published']>
   showComment?: boolean
   animateStamp?: boolean
@@ -24,7 +25,7 @@ export function FinalAssessment({ published, showComment = true, animateStamp = 
         </div>
         <ApprovalStamp animate={animateStamp} />
       </div>
-      <RubricSummary assessment={published.assessment} />
+      <RubricSummary assessment={published.assessment} inspect={inspect} />
       {showComment && <>
         <h3>Nhận xét của giảng viên</h3>
         <p className={styles.official}>{published.assessment.overall_feedback.trim() || 'Chưa có dữ liệu'}</p>

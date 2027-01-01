@@ -1,10 +1,26 @@
 const errors = {
+  INVALID_DRAFT: [400, 'Invalid review draft.'],
+  INVALID_ASSESSMENT: [400, 'Invalid assessment.'],
+  INVALID_REVIEW_ACTION: [400, 'Invalid review action or reason.'],
+  OVERRIDE_REASON_REQUIRED: [400, 'A score change requires an override reason.'],
+  RESULT_NOT_PUBLISHED: [404, 'Result not published.'],
+  REVIEW_CONFLICT: [409, 'Review has changed. Reload the session.'],
+  INDEPENDENT_REQUIRED: [409, 'A complete independent assessment is required.'],
+  INDEPENDENT_ALREADY_LOCKED: [409, 'Independent assessment is already locked.'],
+  INDEPENDENT_NOT_LOCKED: [409, 'Lock the independent assessment first.'],
+  AI_ASSESSMENT_UNAVAILABLE: [409, 'AI assessment is not available.'],
+  INVALID_REVIEW_TRANSITION: [409, 'Invalid review status transition.'],
+  REVIEW_RESUME_REQUIRED: [409, 'Resume the review before approval.'],
+  REVIEW_ALREADY_APPROVED: [409, 'Review is already approved.'],
   INVALID_UUID: [400, 'Invalid document identifier.'],
   FILE_REQUIRED: [400, 'A PDF file is required.'],
   TITLE_REQUIRED: [400, 'A title is required.'],
   INVALID_TITLE: [400, 'Invalid title.'],
   INVALID_FILE_NAME: [400, 'Invalid file name.'],
   INVALID_MULTIPART: [400, 'Invalid multipart request.'],
+  TOO_MANY_FILES: [400, 'Only one file is allowed.'],
+  DOCUMENT_EXISTS: [409, 'Document already exists.'],
+  UNKNOWN_COMMIT: [500, 'Upload outcome uncertain. Do not retry automatically.'],
   FILE_TOO_LARGE: [413, 'File exceeds the upload limit.'],
   UNSUPPORTED_MEDIA_TYPE: [415, 'Expected a multipart PDF upload.'],
   INVALID_PDF: [422, 'Invalid PDF.'],
@@ -53,4 +69,12 @@ export class ApiError extends Error {
     this.error = { code, message: this.message }
   }
   toJSON() { return { error: this.error } }
+}
+
+// A local deadline retains the legacy Create timeout code, but gives no proof of rollback.
+export class CreationError extends ApiError {
+  readonly commitUnknown = true
+  constructor(operation: 'upload' | 'create', timeout = false) {
+    super(operation === 'upload' ? 'UNKNOWN_COMMIT' : timeout ? 'QUESTION_PROVIDER_TIMEOUT' : 'SESSION_COMMIT_UNKNOWN')
+  }
 }

@@ -445,6 +445,7 @@
 .turnToggle svg { justify-self: end; color: var(--adc-muted-fg); }
 .turnToggle:hover { color: var(--adc-primary); }
 .turnToggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.turnToggle:focus { outline: 2px solid var(--adc-primary); outline-offset: -2px; }
 .summary {
   margin: 6px 0 0 var(--margin);
   font-size: 15px;

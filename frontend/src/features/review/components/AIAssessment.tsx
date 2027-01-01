@@ -19,18 +19,20 @@ function displayOverallFeedback(value: string | null | undefined) {
   return value as string
 }
 
-export function RubricSummary({ assessment }: { assessment: AI | IndependentAssessment | FinalAssessment }) {
+export function RubricSummary({ assessment, inspect }: { inspect?: (index: number) => void; assessment: AI | IndependentAssessment | FinalAssessment }) {
   const isAI = assessment.scorer_type === 'AI_PRE_HITL'
   return (
     <dl className={styles.rubricSummary}>
       {dimensions.map(code => {
         const { score, rationale, evidence_turns } = assessment.dimensions[code]
-        const text = displayRationale(rationale, isAI)
+        const text = inspect ? rationale : displayRationale(rationale, isAI)
         return <div key={code}>
           <dt>{code}</dt>
           <dd>
             <strong className="editorial-numeric">{score == null ? 'Chưa có dữ liệu' : `Mức ${score}`}</strong>
             {Array.isArray(evidence_turns) && evidence_turns.length > 0 && (
+              inspect ? evidence_turns.map(index => <button key={index} type="button"
+                className="editorial-link ml-2" onClick={() => inspect(index)}>Xem lượt {index}</button>) :
               <span className="editorial-numeric"> · Lượt dẫn chứng {evidence_turns.join(', ')}</span>
             )}
             {text && <p>{text}</p>}
@@ -42,7 +44,8 @@ export function RubricSummary({ assessment }: { assessment: AI | IndependentAsse
 }
 
 // The caller supplies a role-filtered, validated assessment only after disclosure.
-export function AIAssessment({ visible, assessment, isDemo = false }: {
+export function AIAssessment({ visible, assessment, inspect, isDemo = false }: {
+  inspect?: (index: number) => void
   visible: boolean
   assessment: AI | null
   isDemo?: boolean
@@ -55,16 +58,16 @@ export function AIAssessment({ visible, assessment, isDemo = false }: {
         {isDemo && assessment && (
           <p className={styles.demoCaption}>Đánh giá AI mẫu chỉ phục vụ minh họa quy trình.</p>
         )}
-        <dl className={styles.topics}>
+        {!inspect && <dl className={styles.topics}>
           {topics.map(topic => <div key={topic}><dt>{topic}</dt><dd>Chưa có dữ liệu</dd></div>)}
-        </dl>
+        </dl>}
         {assessment && <>
           <h3>Chi tiết Rubric 3</h3>
-          <RubricSummary assessment={assessment} />
+          <RubricSummary inspect={inspect} assessment={assessment} />
         </>}
         <div className={styles.aiFeedback}>
           <h3>Nhận xét tổng quan của AI</h3>
-          <p>{displayOverallFeedback(assessment?.overall_feedback)}</p>
+          <p>{inspect ? assessment?.overall_feedback : displayOverallFeedback(assessment?.overall_feedback)}</p>
         </div>
       </>}
     </section>

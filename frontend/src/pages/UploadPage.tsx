@@ -1,7 +1,7 @@
 import { rememberTitle } from './upload/thesisTitle'
 import { Input } from '@/components/ui/input'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { FileText, Upload, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EDITORIAL_EASE, ScrollReveal } from '@/components/motion/EditorialMotion'
@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useRole } from '@/context/RoleContext'
 import { createApi, isHttpApiMode } from '@/services/api'
+import { CreationError } from '@/services/apiError'
+import { uuid } from '@/services/reviewApi.validation'
 import { cn } from '@/lib/utils'
 import { CouncilOverviewStrip } from './home/CouncilOverviewStrip'
 import { StudentHero } from './home/StudentHero'
@@ -17,10 +19,30 @@ import { RecentSessions } from './upload/RecentSessions'
 import { uploadError } from './upload/uploadErrors'
 
 const currentKey = isHttpApiMode() ? 'adc.http.upload.thesis_id' : 'adc.demo.upload.thesis_id'
+type Operation = 'upload' | 'start'
+const pendingKey = 'adc.http.upload.unconfirmed'
+
+// Save only the operation name. An interrupted tab cannot infer the new resource ID.
+function pendingOperation(): Operation | null {
+  if (!isHttpApiMode()) return null
+  try {
+    const value = sessionStorage.getItem(pendingKey)
+    return value === 'start' || value === 'upload' ? value : null
+  } catch { return null }
+}
+
+function markPending(operation: Operation | null) {
+  if (!isHttpApiMode()) return
+  try {
+    if (operation) sessionStorage.setItem(pendingKey, operation)
+    else sessionStorage.removeItem(pendingKey)
+  } catch { /* The live form is also guarded when session storage is unavailable. */ }
+}
 
 function restore() {
   try {
-    return sessionStorage.getItem(currentKey)
+    const value = sessionStorage.getItem(currentKey)
+    return isHttpApiMode() && !uuid(value) ? null : value
   } catch {
     return null
   }
@@ -57,13 +79,15 @@ function StudentUpload() {
   const workspaceRef = useRef<HTMLElement>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const locked = useRef(false)
+  const request = useRef<AbortController | null>(null)
+  const [uncertain, setUncertain] = useState(pendingOperation)
   const [client] = useState(() => {
     // The mock checks this getter again before each write, even after navigation.
     let active = true
     const api = createApi(() => {
       if (!active) throw new DOMException('Trang đã đóng', 'AbortError')
       return role
-    })
+    }, { onCreationStart: action => markPending(action === 'upload' ? 'upload' : 'start') })
     return {
       api,
       active: () => active,
@@ -75,7 +99,10 @@ function StudentUpload() {
 
   useLayoutEffect(() => {
     client.setActive(true)
-    return () => client.setActive(false)
+    return () => {
+      client.setActive(false)
+      request.current?.abort()
+    }
   }, [client])
 
   useLayoutEffect(() => {
@@ -130,9 +157,12 @@ function StudentUpload() {
     }
   }
 
-  async function perform(operation: 'upload' | 'start') {
-    if (locked.current || (operation === 'start' && (!id || !readyDoc || !confirmed))) return
+  async function perform(operation: Operation) {
+    if (!client.active() || locked.current || uncertain || busy ||
+      (operation === 'upload' ? !file || !!id : !id || !readyDoc || !confirmed)) return
     locked.current = true
+    const controller = new AbortController()
+    request.current = controller
     setBusy(true)
     setError('')
     setProgress(0)
@@ -140,11 +170,15 @@ function StudentUpload() {
       if (operation === 'upload' && file) {
         const result = await client.api.uploadDocument({ file, title }, value => {
           if (client.active()) setProgress(value)
-        })
-        if (client.active()) remember(result.thesis_id)
-      } else if (operation === 'start' && id) {
-        const result = await client.api.createSession({ thesis_id: id })
+        }, controller.signal)
         if (client.active()) {
+          markPending(null)
+          remember(result.thesis_id)
+        }
+      } else if (operation === 'start' && id) {
+        const result = await client.api.createSession({ thesis_id: id }, controller.signal)
+        if (client.active()) {
+          markPending(null)
           rememberTitle(id, selection?.title)
           // Back can cancel the route transition before this form unmounts.
           // Require fresh confirmation for any subsequent session.
@@ -153,16 +187,18 @@ function StudentUpload() {
         }
       }
     } catch (e) {
-      if (client.active())
-        setError(
-          uploadError(
-            e,
-            operation === 'upload'
-              ? 'Tải lên thất bại. Hãy thử lại.'
-              : 'Không thể tạo phiên phản biện. Hãy thử lại.',
-          ),
-        )
+      if (!client.active()) return
+      if (e instanceof CreationError) {
+        setUncertain(operation)
+        if (operation === 'start') setConfirmed(false)
+        return
+      }
+      markPending(null)
+      setError(uploadError(e, operation === 'upload'
+        ? 'Tải lên thất bại. Hãy thử lại.'
+        : 'Không thể tạo phiên phản biện. Hãy thử lại.'))
     } finally {
+      request.current = null
       locked.current = false
       if (client.active()) setBusy(false)
     }
@@ -257,6 +293,7 @@ function StudentUpload() {
                     api={client.api}
                     id={id}
                     busy={busy}
+                    blocked={!!uncertain}
                     selection={selection}
                     confirmed={confirmed}
                     onConfirm={value => {
@@ -430,7 +467,7 @@ function StudentUpload() {
                           ? 'Tệp PDF được xử lý trên máy chủ để trích xuất ngữ cảnh và bằng chứng phản biện.'
                           : 'Tệp PDF chỉ được kiểm tra cục bộ trên thiết bị này.'}
                       </p>
-                      <Button type="submit" disabled={!file} loading={busy} className="px-5">
+                      <Button type="submit" disabled={!file || !!uncertain} loading={busy} className="px-5">
                         {!busy && <Upload size={15} aria-hidden="true" />}
                         <span>{busy ? 'Đang tải…' : 'Tải lên'}</span>
                       </Button>
@@ -439,6 +476,23 @@ function StudentUpload() {
                 )}
               </AnimatePresence>
 
+              {uncertain && (
+                <div className="mt-4 rounded-sm border-l-2 border-status-warning bg-status-warning-soft p-3 text-sm">
+                  <p role="alert" className="font-medium leading-6">
+                    {uncertain === 'upload'
+                      ? 'Chưa thể xác nhận tài liệu đã được tải lên. Vui lòng kiểm tra với quản trị viên trước khi tải lại để tránh trùng lặp.'
+                      : 'Chưa thể xác nhận phiên phản biện đã được tạo. Hãy kiểm tra lịch sử phiên trước khi tạo lại.'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    {uncertain === 'start' && <Link className="editorial-link font-semibold text-primary" to="/history">Xem lịch sử phiên</Link>}
+                    <Button className="h-auto whitespace-normal" onClick={() => {
+                      markPending(null)
+                      setUncertain(null)
+                      setConfirmed(false)
+                    }}>Tôi đã kiểm tra</Button>
+                  </div>
+                </div>
+              )}
               {error && (
                 <p role="alert" className="mt-4 rounded-sm border-l-2 border-status-danger bg-status-danger-soft p-3 text-sm font-medium text-status-danger">
                   {error}

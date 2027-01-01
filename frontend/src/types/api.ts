@@ -36,11 +36,11 @@ export interface TurnResult {
   next_turn: PendingTurn | null
 }
 export interface Api {
-  uploadDocument(body: { file: File; title: string }, progress?: (percent: number) => void): Promise<UploadDocument>
-  getDocumentStatus(thesisId: string): Promise<DocumentInfo>
-  createSession(body: { thesis_id: string }): Promise<SessionSummary & { current_turn: PendingTurn }>
-  submitTurn(sessionId: string, body: Answer): Promise<TurnResult>
-  getSession(sessionId: string): Promise<Transcript>
-  endSession(sessionId: string, body?: Record<string, never>): Promise<SessionSummary>
+  uploadDocument(body: { file: File; title: string }, progress?: (percent: number) => void, signal?: AbortSignal): Promise<UploadDocument>
+  getDocumentStatus(thesisId: string, signal?: AbortSignal): Promise<DocumentInfo>
+  createSession(body: { thesis_id: string }, signal?: AbortSignal): Promise<SessionSummary & { current_turn: PendingTurn }>
+  submitTurn(sessionId: string, body: Answer, signal?: AbortSignal): Promise<TurnResult>
+  getSession(sessionId: string, signal?: AbortSignal): Promise<Transcript>
+  endSession(sessionId: string, body?: Record<string, never>, signal?: AbortSignal): Promise<SessionSummary>
   getRecentSessions(): Promise<SessionListItem[]>
 }

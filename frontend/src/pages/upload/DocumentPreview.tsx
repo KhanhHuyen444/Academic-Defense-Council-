@@ -8,7 +8,8 @@ import { isHttpApiMode, type Api, type DocumentInfo } from '@/services/api'
 import { uploadError } from './uploadErrors'
 
 const HTTP_POLL_INTERVAL_MS = 3000
-const HTTP_POLL_MAX_ATTEMPTS = 105
+// First read is immediate. Allow for the 600 s ingest timeout plus a margin.
+const HTTP_POLL_MAX_ATTEMPTS = 210
 const MOCK_POLL_INTERVAL_MS = 600
 const MOCK_POLL_MAX_ATTEMPTS = 25
 
@@ -80,6 +81,7 @@ interface Props {
   api: Api
   id: string
   busy: boolean
+  blocked?: boolean
   selection?: { title: string; file: string }
   confirmed: boolean
   onConfirm: (value: boolean) => void
@@ -92,6 +94,7 @@ export function DocumentPreview({
   api,
   id,
   busy,
+  blocked = false,
   selection,
   confirmed,
   onConfirm,
@@ -105,27 +108,28 @@ export function DocumentPreview({
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
+    const { signal } = controller
     const httpMode = isHttpApiMode()
     const intervalMs = httpMode ? HTTP_POLL_INTERVAL_MS : MOCK_POLL_INTERVAL_MS
     let remaining = httpMode ? HTTP_POLL_MAX_ATTEMPTS : MOCK_POLL_MAX_ATTEMPTS
     let timer = setTimeout(poll, 0)
     async function poll() {
       try {
-        const result = await api.getDocumentStatus(id)
-        if (!active) return
-        if (result.thesis_id !== id) throw new Error()
+        const result = await api.getDocumentStatus(id, signal)
+        if (signal.aborted) return
+        if (result.thesis_id.toLowerCase() !== id.toLowerCase()) throw new Error()
         setInfo(result)
         onReadyChange?.(result.status === 'READY')
         if (result.status === 'READY' || result.status === 'FAILED') return
         if (--remaining > 0) timer = setTimeout(poll, intervalMs)
         else setError('Quá thời gian chờ xử lý. Hãy kiểm tra lại trạng thái.')
       } catch (e) {
-        if (active) setError(uploadError(e, 'Không thể kiểm tra trạng thái tài liệu.'))
+        if (!signal.aborted) setError(uploadError(e, 'Không thể kiểm tra trạng thái tài liệu.'))
       }
     }
     return () => {
-      active = false
+      controller.abort()
       clearTimeout(timer)
     }
   }, [api, id, attempt, onReadyChange])
@@ -217,7 +221,7 @@ export function DocumentPreview({
         >
           Chọn tài liệu khác
         </Button>
-        <Button loading={busy} disabled={!ready || !confirmed} onClick={onStart} className="px-5">
+        <Button loading={busy} disabled={blocked || !ready || !confirmed} onClick={onStart} className="px-5">
           <span>{busy ? 'Đang tạo phiên…' : 'Bắt đầu phản biện'}</span>
           {!busy && <ArrowRight
             size={16}

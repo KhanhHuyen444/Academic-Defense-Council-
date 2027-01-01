@@ -29,6 +29,12 @@ const TURN_1 = '30000000-0000-4000-8000-000000000001'
 const TURN_2 = '30000000-0000-4000-8000-000000000002'
 const CHUNK_ID = '40000000-0000-4000-8000-000000000001'
 
+test('Node test server defaults to isolated mock even with external Vite settings', () => {
+  assert.equal(resolveApiMode(), 'mock')
+  assert.equal(Object.keys(vite.config.env).some(key => key.startsWith('VITE_')), false)
+  assert.equal(vite.config.define['import.meta.env.VITE_API_BASE_URL'], JSON.stringify('http://127.0.0.1:1'))
+})
+
 function jsonResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -82,7 +88,7 @@ test('HTTP client implements all 7 Document & Session endpoints per API_CONTRACT
   }
 
   const responses = [
-    jsonResponse({ thesis_id: THESIS_ID, status: 'UPLOADED' }, 202),
+    jsonResponse({ thesis_id: THESIS_ID, status: 'UPLOADED' }, 201),
     jsonResponse({ thesis_id: THESIS_ID, status: 'READY', total_pages: 42, domain_context: domainContext }, 200),
     jsonResponse({
       session_id: SESSION_ID,
@@ -225,7 +231,8 @@ test('HTTP client error normalization, timeout, no POST retry, no raw error leak
   })
   await assert.rejects(
     apiTimeout.createSession({ thesis_id: THESIS_ID }),
-    err => err instanceof ApiError && err.error.code === 'QUESTION_PROVIDER_TIMEOUT' && err.status === 504,
+    err => err instanceof ApiError && err.error.code === 'QUESTION_PROVIDER_TIMEOUT' && err.status === 504 &&
+      err.commitUnknown === true,
   )
   assert.equal(postAttempts, 1)
 
