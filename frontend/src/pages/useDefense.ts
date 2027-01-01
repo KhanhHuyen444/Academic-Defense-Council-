@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ApiError, createApi, type Transcript } from '@/services/api'
+import { ApiError, createApi, isHttpApiMode, type Transcript } from '@/services/api'
 import { uuid, validAnswer } from '@/services/mockStorage'
 
 const messages = new Map(Object.entries({
@@ -25,6 +25,10 @@ function codeOf(error: unknown): string {
   return error instanceof ApiError ? error.error.code : 'SESSION_COMMIT_UNKNOWN'
 }
 function message(code: string) {
+  if (isHttpApiMode()) {
+    if (code === 'SESSION_NOT_FOUND') return 'Không tìm thấy phiên phản biện.'
+    if (code === 'INTERNAL_ERROR') return 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại.'
+  }
   return messages.get(code) ?? 'Không thể thực hiện thao tác với phiên này.'
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { createApi, SessionSummary } from '@/services/api'
+import type { createApi, SessionListItem } from '@/services/api'
 import { uploadError } from './uploadErrors'
 
 export const labels = {
@@ -9,7 +9,7 @@ export const labels = {
 }
 
 export function useRecentSessions(api: ReturnType<typeof createApi>) {
-  const [sessions, setSessions] = useState<SessionSummary[]>()
+  const [sessions, setSessions] = useState<SessionListItem[]>()
   const [error, setError] = useState('')
 
   const [attempt, setAttempt] = useState(0)

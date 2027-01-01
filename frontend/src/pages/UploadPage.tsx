@@ -8,7 +8,7 @@ import { EDITORIAL_EASE, ScrollReveal } from '@/components/motion/EditorialMotio
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useRole } from '@/context/RoleContext'
-import { createApi } from '@/services/api'
+import { createApi, isHttpApiMode } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { CouncilOverviewStrip } from './home/CouncilOverviewStrip'
 import { StudentHero } from './home/StudentHero'
@@ -16,7 +16,7 @@ import { DocumentPreview } from './upload/DocumentPreview'
 import { RecentSessions } from './upload/RecentSessions'
 import { uploadError } from './upload/uploadErrors'
 
-const currentKey = 'adc.demo.upload.thesis_id'
+const currentKey = isHttpApiMode() ? 'adc.http.upload.thesis_id' : 'adc.demo.upload.thesis_id'
 
 function restore() {
   try {
@@ -207,13 +207,17 @@ function StudentUpload() {
               >
                 Tài liệu bảo vệ
               </h2>
-              <span className="rounded-sm border border-border-strong bg-card px-2 py-0.5 text-[11px] font-semibold tracking-wider text-burgundy">
-                DEMO
-              </span>
+              {!isHttpApiMode() && (
+                <span className="rounded-sm border border-border-strong bg-card px-2 py-0.5 text-[11px] font-semibold tracking-wider text-burgundy">
+                  DEMO
+                </span>
+              )}
             </div>
           </div>
           <p className="max-w-md text-sm leading-6 text-muted-foreground">
-            Tải lên luận văn, kiểm tra thông tin mẫu rồi xác nhận đề tài để bắt đầu. Bạn cũng có thể tiếp tục phiên gần đây.
+            {isHttpApiMode()
+              ? 'Tải lên luận văn PDF, kiểm tra ngữ cảnh chuyên ngành rồi xác nhận đề tài để bắt đầu phản biện.'
+              : 'Tải lên luận văn, kiểm tra thông tin mẫu rồi xác nhận đề tài để bắt đầu. Bạn cũng có thể tiếp tục phiên gần đây.'}
           </p>
         </div>
 
@@ -422,7 +426,9 @@ function StudentUpload() {
 
                     <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
                       <p className="text-xs leading-5 text-muted-foreground">
-                        Tệp PDF chỉ được kiểm tra cục bộ trên thiết bị này.
+                        {isHttpApiMode()
+                          ? 'Tệp PDF được xử lý trên máy chủ để trích xuất ngữ cảnh và bằng chứng phản biện.'
+                          : 'Tệp PDF chỉ được kiểm tra cục bộ trên thiết bị này.'}
                       </p>
                       <Button type="submit" disabled={!file} loading={busy} className="px-5">
                         {!busy && <Upload size={15} aria-hidden="true" />}

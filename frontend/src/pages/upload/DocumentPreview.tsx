@@ -4,8 +4,13 @@ import { motion } from 'motion/react'
 import { EDITORIAL_EASE } from '@/components/motion/EditorialMotion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { Api, DocumentInfo } from '@/services/api'
+import { isHttpApiMode, type Api, type DocumentInfo } from '@/services/api'
 import { uploadError } from './uploadErrors'
+
+const HTTP_POLL_INTERVAL_MS = 3000
+const HTTP_POLL_MAX_ATTEMPTS = 105
+const MOCK_POLL_INTERVAL_MS = 600
+const MOCK_POLL_MAX_ATTEMPTS = 25
 
 function Context({ info }: { info: DocumentInfo }) {
   const context = info.domain_context
@@ -32,7 +37,9 @@ function Context({ info }: { info: DocumentInfo }) {
         <span>Số trang</span> · <strong className="text-foreground">{info.total_pages ?? 'Chưa xác định'}</strong>
       </p>
       <p className="mt-2 text-sm leading-6 text-burgundy">
-        Dữ liệu DEMO minh họa, không trích xuất từ tệp PDF.
+        {isHttpApiMode()
+          ? 'Dữ liệu chuyên ngành được trích xuất tự động từ tệp PDF luận văn.'
+          : 'Dữ liệu DEMO minh họa, không trích xuất từ tệp PDF.'}
       </p>
       {!context && <p className="mt-4 text-sm text-foreground">Chưa có thông tin chuyên ngành.</p>}
       {context && !details.length && (
@@ -99,7 +106,9 @@ export function DocumentPreview({
 
   useEffect(() => {
     let active = true
-    let remaining = 25
+    const httpMode = isHttpApiMode()
+    const intervalMs = httpMode ? HTTP_POLL_INTERVAL_MS : MOCK_POLL_INTERVAL_MS
+    let remaining = httpMode ? HTTP_POLL_MAX_ATTEMPTS : MOCK_POLL_MAX_ATTEMPTS
     let timer = setTimeout(poll, 0)
     async function poll() {
       try {
@@ -109,7 +118,7 @@ export function DocumentPreview({
         setInfo(result)
         onReadyChange?.(result.status === 'READY')
         if (result.status === 'READY' || result.status === 'FAILED') return
-        if (--remaining > 0) timer = setTimeout(poll, 600)
+        if (--remaining > 0) timer = setTimeout(poll, intervalMs)
         else setError('Quá thời gian chờ xử lý. Hãy kiểm tra lại trạng thái.')
       } catch (e) {
         if (active) setError(uploadError(e, 'Không thể kiểm tra trạng thái tài liệu.'))
@@ -182,7 +191,9 @@ export function DocumentPreview({
               Tôi xác nhận đề tài cho phiên luyện tập
             </label>
             <p className="mt-1 pl-8 text-xs leading-5 text-muted-foreground">
-              {info.domain_context ? 'Phiên này sử dụng thông tin mẫu ở trên.' : 'Chưa có dữ liệu chuyên ngành. Phiên này chỉ dùng câu hỏi mẫu.'}
+              {info.domain_context
+                ? (isHttpApiMode() ? 'Phiên này sử dụng ngữ cảnh luận văn ở trên.' : 'Phiên này sử dụng thông tin mẫu ở trên.')
+                : 'Chưa có dữ liệu chuyên ngành. Phiên này chỉ dùng câu hỏi mẫu.'}
             </p>
             {confirmed && (
               <button type="button" disabled={busy} className="editorial-link mt-2 ml-8 text-sm font-medium text-primary"

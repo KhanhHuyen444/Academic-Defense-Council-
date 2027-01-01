@@ -15,6 +15,13 @@ export interface SessionSummary {
   started_at: string
   ended_at: string | null
 }
+export interface SessionListItem extends SessionSummary {
+  thesis_title?: string
+  turn_count?: number
+}
+export interface ListSessionsResponse {
+  sessions: Array<SessionSummary & { thesis_title: string; turn_count: number }>
+}
 export type PendingTurn = DefenseTurn & { student_answer?: never; input_mode?: never }
 export type AnsweredTurn = Required<DefenseTurn>
 export type Answer = Pick<AnsweredTurn, 'turn_id' | 'student_answer' | 'input_mode'>
@@ -35,4 +42,5 @@ export interface Api {
   submitTurn(sessionId: string, body: Answer): Promise<TurnResult>
   getSession(sessionId: string): Promise<Transcript>
   endSession(sessionId: string, body?: Record<string, never>): Promise<SessionSummary>
+  getRecentSessions(): Promise<SessionListItem[]>
 }
