@@ -29,7 +29,9 @@ class ProductionONNX(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, {"onnxruntime": None}))
 
     def test_default_offline(self):
-        os.environ.pop("EMBEDDING_BACKEND")
+        os.environ.pop("EMBEDDING_BACKEND", None)
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        os.environ.pop("RAG_LOCAL_FILES_ONLY", None)
         st = Mock()
         with patch.dict(sys.modules, {"sentence_transformers": st}):
             embed = e.get_embedder()
@@ -37,7 +39,13 @@ class ProductionONNX(unittest.TestCase):
             st.SentenceTransformer.assert_not_called()
             self.assertIs(embed.model, embed.model)
             st.SentenceTransformer.assert_called_once_with(
-                e.DEFAULT_EMBEDDING_MODEL, revision=e.MODEL_REVISION, local_files_only=True)
+                e.DEFAULT_EMBEDDING_MODEL, revision=e.MODEL_REVISION, local_files_only=False)
+            st.SentenceTransformer.reset_mock()
+            with patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}):
+                offline_embed = e.LocalEmbedder()
+                _ = offline_embed.model
+                st.SentenceTransformer.assert_called_once_with(
+                    e.DEFAULT_EMBEDDING_MODEL, revision=e.MODEL_REVISION, local_files_only=True)
 
     def test_bad_backend_or_model(self):
         for opts in (dict(expected_dim=128), dict(model_name="other")):
