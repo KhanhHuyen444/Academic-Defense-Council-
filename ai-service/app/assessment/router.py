@@ -8,11 +8,11 @@ from fastapi.responses import PlainTextResponse, JSONResponse
 from fastapi.routing import APIRoute
 
 from .dependencies import (
-    EvidenceSource, analyze_request, enable_preview, get_assessment_mode, get_assessment_service,
-    get_evidence_source, get_publication_source,
+    EvidenceSource, allow_direct_pre_hitl, analyze_request, enable_preview, get_assessment_mode,
+    get_assessment_service, get_evidence_source, get_publication_source,
 )
 from .llm_service import AssessmentService
-from .publication import PublicationSource, map_approved_response
+from .publication import PublicationSource, map_approved_response, map_direct_response
 from .schemas import AssessmentRequest, AssessmentResponse
 
 _log = logging.getLogger(__name__)
@@ -57,6 +57,7 @@ def evaluate(
     preview: Annotated[bool, Depends(enable_preview)],
     mode: Annotated[Literal["independent", "calibration"], Depends(get_assessment_mode)],
     publication: Annotated[PublicationSource | None, Depends(get_publication_source)],
+    direct_pre_hitl: Annotated[bool, Depends(allow_direct_pre_hitl)],
 ):
     # A synchronous FastAPI endpoint dispatches blocking source/adapter work to a worker.
     result = analyze_request(payload, source, service, preview=preview, independent=mode == "independent")
@@ -66,6 +67,16 @@ def evaluate(
     if (result.status == "independent_preview"
             and result.feedback is not None and result.feedback.status == "complete"):
         if publication is None:
+            if direct_pre_hitl:
+                try:
+                    response = map_direct_response(payload, result)
+                except Exception:
+                    _log.error("Assessment withheld: direct_mapping_error")
+                    return _unavailable()
+                if response is not None:
+                    return response
+                _log.info("Assessment withheld: direct_mapping_rejected")
+                return _unavailable()
             _log.info("Assessment withheld: missing_publication_source")
             return _unavailable()
         try:

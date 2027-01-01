@@ -54,3 +54,29 @@ def map_approved_response(request: AssessmentRequest, result: AnalysisResult,
         dimensions=dimensions, overall_feedback=feedback.overall_feedback))
     validate_assessment(request, response)
     return response
+
+
+def map_direct_response(request: AssessmentRequest,
+                        result: AnalysisResult) -> AssessmentResponse | None:
+    """Map a validated independent AI_PRE_HITL result when direct runtime publication is enabled."""
+    if (result.status != "independent_preview" or result.mapping is None
+            or result.mapping.mode != "independent" or result.mapping.preview is None
+            or result.feedback is None or result.feedback.status != "complete"):
+        return None
+    session = result.mapping.preview
+    feedback = result.feedback
+    if (result.mapping.blockers or session.blockers
+            or (session.session_id, session.thesis_id) != (request.session_id, request.thesis_id)
+            or session.package.e1 != TranscriptEvidence.from_request(request)
+            or feedback.session_id != request.session_id):
+        return None
+    validate_feedback(session, feedback)
+    dimensions = {}
+    for code, dimension in feedback.dimensions:
+        dimensions[code] = dict(score=dimension.score, evidence_turns=dimension.evidence_turns,
+                                rationale=dimension.rationale)
+    response = AssessmentResponse.model_validate(dict(
+        session_id=request.session_id, scorer_type="AI_PRE_HITL",
+        dimensions=dimensions, overall_feedback=feedback.overall_feedback))
+    validate_assessment(request, response)
+    return response

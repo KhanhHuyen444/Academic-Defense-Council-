@@ -72,11 +72,13 @@ class ProjectedEvidenceSource:
 
 def install_assessment_sources(app: FastAPI, reader: ProjectionReader,
                                publication: PublicationSource | None = None, *,
-                               preview_v1: bool = False) -> None:
+                               preview_v1: bool = False,
+                               direct_pre_hitl: bool = False) -> None:
     """Bind trusted readers at startup. Never store evidence or approvals on the app."""
     app.state.assessment_evidence = ProjectedEvidenceSource(reader)
     app.state.assessment_publication = publication
     app.state.assessment_preview = preview_v1 is True
+    app.state.assessment_direct_pre_hitl = direct_pre_hitl is True
 
 
 def get_evidence_source(request: Request) -> EvidenceSource | None:
@@ -107,6 +109,13 @@ def get_publication_source(request: Request) -> PublicationSource | None:
 def enable_preview(request: Request) -> bool:
     """Application-only calibration switch. Never a request field."""
     return getattr(request.app.state, "assessment_preview", False) is True
+
+
+def allow_direct_pre_hitl(request: Request) -> bool:
+    """Runtime-only switch for direct AI_PRE_HITL emission when no PublicationSource override is set."""
+    if get_publication_source in request.app.dependency_overrides:
+        return False
+    return getattr(request.app.state, "assessment_direct_pre_hitl", False) is True
 
 
 def analyze_request(request: AssessmentRequest, source: EvidenceSource | None,
