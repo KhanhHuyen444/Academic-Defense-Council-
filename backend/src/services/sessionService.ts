@@ -19,6 +19,7 @@ import { readDomainContext } from '../utils/domainContextValidation.js';
 import { validateSessionState } from '../utils/sessionStateValidation.js';
 import { validateCreateSession, validateEndSession, validateGetSession, validateSubmitTurn } from '../utils/sessionValidation.js';
 import { isValidUuid } from '../utils/validation.js';
+import { assessment, check, text } from '../utils/reviewValidation.js';
 import {
   persistTechnicalLogsInTx,
   persistTechnicalLogsStandalone,
@@ -442,6 +443,15 @@ export function createSessionService({
         ...(endedSharedState && { sharedState: endedSharedState as unknown as Prisma.InputJsonValue }),
       } });
       validateSessionState(saved.sharedState, { ...saved, turns: row.turns }, 'END');
+      // Durable outbox. Workers can only see this job after the End commit.
+      if (endedSharedState?.provider.mode === 'AI' &&
+          row.turns.some(t => t.studentAnswer !== null && t.studentAnswer.trim().length > 0) &&
+          !await tx.assessment.findUnique({
+            where: { sessionId_scorerType: { sessionId: id, scorerType: 'AI_PRE_HITL' } },
+            select: { id: true },
+          })) {
+        await tx.aiAssessmentJob.createMany({ data: [{ sessionId: id }], skipDuplicates: true });
+      }
       return { result: mapEndSession(saved), changed: true };
     });
   }
@@ -468,5 +478,58 @@ export function createSessionService({
     });
   }
 
-  return { create, submit, get, end, list };
+  async function result(sessionId: unknown, user?: AuthUser) {
+    const actor = identity(user);
+    const { sessionId: id } = validateGetSession(sessionId);
+    return read(async tx => {
+      await student(tx, actor, false);
+      const row = await tx.defenseSession.findFirst({
+        where: { id, status: 'COMPLETED', userId: actor.id, document: { userId: actor.id } },
+        select: {
+          id: true, thesisId: true, condition: true, status: true, startedAt: true, endedAt: true,
+          hitlApproved: true, independentLocked: true,
+          document: { select: { title: true } }, user: { select: { fullName: true } },
+          hitlReview: { select: { reviewStatus: true, approvedAt: true, lecturerId: true,
+            lecturer: { select: { fullName: true } } } },
+        },
+      });
+      check(row, 'SESSION_NOT_FOUND');
+      const review = row.hitlReview;
+      check(row.hitlApproved === (review?.reviewStatus === 'APPROVED') &&
+        row.hitlApproved === !!review?.approvedAt);
+      check(row.hitlApproved, 'RESULT_NOT_PUBLISHED');
+      check(row.independentLocked && review?.approvedAt && isValidUuid(review.lecturerId) &&
+        text(review.lecturer.fullName) && review.lecturer.fullName.trim() &&
+        text(row.document.title) && text(row.user.fullName));
+      const final = await tx.assessment.findUnique({
+        where: { sessionId_scorerType: { sessionId: id, scorerType: 'FINAL_POST_HITL' } },
+        select: { sessionId: true, scorerType: true, isLocked: true, raterId: true,
+          dimensionsJson: true, overallFeedback: true },
+      });
+      check(final?.isLocked && final.raterId === review.lecturerId);
+      const turns = await tx.defenseTurn.findMany({
+        where: { sessionId: id }, select: { turnIndex: true, studentAnswer: true }, orderBy: { turnIndex: 'asc' },
+      });
+      check(turns.length && turns.every((turn, index) => turn.turnIndex === index + 1));
+      const answeredTurns = new Set(
+        turns
+          .filter(t => t.studentAnswer !== null && t.studentAnswer.trim().length > 0)
+          .map(t => t.turnIndex),
+      );
+      const published = assessment({
+        session_id: final.sessionId, scorer_type: final.scorerType,
+        dimensions: final.dimensionsJson, overall_feedback: final.overallFeedback,
+      }, id, 'FINAL_POST_HITL', answeredTurns, true);
+      const { started_at, ended_at } = mapEndSession(row);
+      return {
+        session_id: id, thesis_title: row.document.title, student_name: row.user.fullName,
+        started_at, ended_at, turn_count: turns.length, review_status: 'APPROVED',
+        ai_visible: false, ai_pre_hitl: null,
+        published: { assessment: published, lecturer_name: review.lecturer.fullName,
+          approved_at: review.approvedAt.toISOString() },
+      };
+    });
+  }
+
+  return { create, submit, get, end, list, result };
 }

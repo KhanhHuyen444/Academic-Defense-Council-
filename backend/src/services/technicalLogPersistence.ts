@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DefenseTechLogRecord } from '../clients/defenseApiClient.js';
+import type { AssessmentLog } from '../clients/assessmentApiClient.js';
+
+type LogRecord = DefenseTechLogRecord | AssessmentLog;
 
 export interface TechnicalLogPersistParams {
-  logs: readonly DefenseTechLogRecord[];
+  logs: readonly LogRecord[];
   sessionId: string | null;
   requestSessionId: string;
   answeredTurnIndex?: number;
-  generatedTurnIndex: number;
+  generatedTurnIndex: number | null;
   resultUsed: boolean | null;
 }
 
@@ -21,8 +24,8 @@ export class TechnicalLogPersistenceError extends Error {
   }
 }
 
-export function deduplicateTechLogs(logs: readonly DefenseTechLogRecord[]): DefenseTechLogRecord[] {
-  const result: DefenseTechLogRecord[] = [];
+export function deduplicateTechLogs<T extends LogRecord>(logs: readonly T[]): T[] {
+  const result: T[] = [];
   const seen = new Set<string>();
   for (const rec of logs) {
     const key = rec.call_id.toLowerCase();

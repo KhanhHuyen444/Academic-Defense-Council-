@@ -37,6 +37,19 @@ enum ScorerType {
   FINAL_POST_HITL
 }
 
+enum AiAssessmentStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum ReviewStatus {
+  PENDING
+  NEEDS_REVIEW
+  APPROVED
+}
+
 model User {
   id           String           @id @default(uuid()) @db.Uuid
   email        String           @unique
@@ -49,6 +62,7 @@ model User {
   documents    Document[]
   sessions     DefenseSession[]
   assessments  Assessment[]
+  hitlReviews  HitlReview[]
 
   @@map("users")
 }
@@ -87,8 +101,48 @@ model DefenseSession {
   turns               DefenseTurn[]
   assessments         Assessment[]
   techLogs            TechnicalLog[]
+  aiAssessmentJob     AiAssessmentJob?
+  hitlReview          HitlReview?
 
   @@map("defense_sessions")
+}
+
+/// No row means unscheduled. Check for an existing AI_PRE_HITL before scheduling.
+/// Increment attempt on every claim/reclaim and fence writes by sessionId, RUNNING and attempt.
+model AiAssessmentJob {
+  sessionId      String             @id @map("session_id") @db.Uuid
+  status         AiAssessmentStatus @default(PENDING)
+  attempt        Int                @default(0)
+  leaseExpiresAt DateTime?          @map("lease_expires_at")
+  nextRetryAt    DateTime?          @map("next_retry_at")
+  lastErrorCode  String?            @map("last_error_code")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  session        DefenseSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([status, leaseExpiresAt])
+  @@index([status, nextRetryAt])
+  @@map("ai_assessment_jobs")
+}
+
+/// Absence represents revision 0. Claim on first write under the session lock.
+/// Match sessionId, lecturerId and revision on update. Publish lecturer only after approval.
+model HitlReview {
+  sessionId        String       @id @map("session_id") @db.Uuid
+  lecturerId       String       @map("lecturer_id") @db.Uuid
+  reviewStatus     ReviewStatus @default(PENDING) @map("review_status")
+  draft            Json         @default("{\"comment\":\"\",\"override_reason\":\"\"}")
+  independentDraft Json?        @map("independent_draft")
+  reviewReason     String?      @map("review_reason")
+  revision         Int          @default(1)
+  approvedAt       DateTime?    @map("approved_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  session          DefenseSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  lecturer         User           @relation(fields: [lecturerId], references: [id], onDelete: Restrict)
+
+  @@index([lecturerId, reviewStatus])
+  @@map("hitl_reviews")
 }
 
 model DefenseTurn {

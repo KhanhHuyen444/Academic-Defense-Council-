@@ -4,6 +4,7 @@ import { authMiddleware } from './middleware/authMiddleware.js';
 import { errorMiddleware } from './middleware/errorMiddleware.js';
 import { createDocumentRouter, type DocumentOptions } from './routes/documentRoutes.js';
 import { createSessionRouter, type SessionOptions } from './routes/sessionRoutes.js';
+import { createLecturerRouter } from './routes/lecturerRoutes.js';
 
 export function createApp(documents?: DocumentOptions, sessions?: SessionOptions) {
   const app = express();
@@ -14,6 +15,7 @@ export function createApp(documents?: DocumentOptions, sessions?: SessionOptions
   const prefix = '/api/documents';
   app.use(prefix, createDocumentRouter(documents));
   app.use('/api/sessions', createSessionRouter(sessions));
+  app.use('/api/lecturer/sessions', createLecturerRouter());
   app.use(express.json());
   app.use(prefix, errorMiddleware);
 

@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { createSessionService } from '../services/sessionService.js';
 import { AccessError } from '../types/apiError.js';
+import { SessionError } from '../types/sessionError.js';
 
 type SessionRequest = Request<Record<string, string>, unknown, unknown>;
 
@@ -29,6 +30,11 @@ export function createSessionController(service = createSessionService()) {
     listSessions: handle(200, req => service.list(req.user)),
     submitTurn: handle(200, req => service.submit(req.params.sessionId, req.body, req.user)),
     getSession: handle(200, req => service.get(req.params.sessionId, req.user)),
+    getResult: handle(200, req => {
+      if (req.originalUrl.includes('?') || req.headers['transfer-encoding'] || Number(req.headers['content-length']))
+        throw new SessionError('INVALID_REQUEST');
+      return service.result(req.params.sessionId, req.user);
+    }),
     endSession: handle(200, req => service.end(req.params.sessionId, req.body, req.user)),
   };
 }

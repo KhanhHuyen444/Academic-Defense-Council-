@@ -58,7 +58,7 @@ interface ClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export const DEFAULT_INGEST_TIMEOUT_MS = 300_000;
+export const DEFAULT_INGEST_TIMEOUT_MS = 600_000;
 const MAX_NODE_TIMER_MS = 2_147_483_647;
 const DEFAULT_HEALTH_TIMEOUT_MS = 3_000;
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
