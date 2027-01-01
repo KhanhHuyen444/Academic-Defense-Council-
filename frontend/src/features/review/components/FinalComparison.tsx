@@ -9,17 +9,18 @@ type Props = {
   scores: Scores
   onChange: (scores: Scores) => void
   indices: number[]
-  lecturer: LecturerIdentity
-  identify: (value: LecturerIdentity) => void
-}
+} & ({ lecturer: LecturerIdentity; identify: (value: LecturerIdentity) => void; inspect?: never }
+  | { inspect: (index: number) => void; lecturer?: never; identify?: never })
 
-export function FinalComparison({ independent, ai, scores, onChange, indices, lecturer, identify }: Props) {
+export function FinalComparison({ independent, ai, scores, onChange, indices, lecturer, identify, inspect }: Props) {
   return <>
     <h3>Đối chiếu và hiệu chỉnh</h3>
     <p>So sánh mức <strong>Độc lập</strong> (đã khóa) với mức <strong>AI</strong> (sơ bộ) và chọn mức <strong>Mức cuối dự kiến</strong> cho từng tiêu chí. Diễn giải và dẫn chứng nhập tại đây sẽ hiển thị cho sinh viên.</p>
     <div className={styles.comparison}>
       {dimensions.map(code => {
         const row = scores[code]
+        const own = independent.dimensions[code], model = ai.dimensions[code]
+        const same = own.score === model.score
         const differed = row.score !== null && row.score !== ai.dimensions[code].score
         const patch = (changes: Partial<typeof row>) => onChange({ ...scores, [code]: { ...row, ...changes } })
         return <div key={code}>
@@ -36,6 +37,17 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
               </select>
             </label>
           </div>
+          {inspect && <>
+            <span className={same ? undefined : styles.diffTag}>{same ? 'Giống nhau' : 'Khác nhau'}</span>
+            <details>
+              <summary>Nhận xét và minh chứng {code}</summary>
+              {[own, model].map((source, i) => <p className="whitespace-pre-wrap" key={i}>
+                <strong>{i ? 'AI' : 'Độc lập'} · </strong>{source.rationale}
+                {source.evidence_turns.map(index => <button type="button" key={index}
+                  className="editorial-link ml-2" onClick={() => inspect(index)}>Xem lượt {index}</button>)}
+              </p>)}
+            </details>
+          </>}
           {differed && <p className={styles.diffTag}>Đã hiệu chỉnh so với AI - cần ghi lý do hiệu chỉnh bên dưới.</p>}
           <details>
             <summary>Diễn giải và dẫn chứng {code}</summary>
@@ -55,7 +67,7 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
         </div>
       })}
     </div>
-    <fieldset className={styles.identity}>
+    {lecturer && <fieldset className={styles.identity}>
       <legend>Giảng viên xác nhận · DEMO</legend>
       <p>Nhập thông tin giả lập. Danh tính chưa được xác thực.</p>
       <div>
@@ -66,6 +78,6 @@ export function FinalComparison({ independent, ai, scores, onChange, indices, le
           <input required placeholder="Ví dụ: TS. Nguyễn Văn Mẫu (DEMO)" value={lecturer.name} onChange={e => identify({ ...lecturer, name: e.target.value })} />
         </label>
       </div>
-    </fieldset>
+    </fieldset>}
   </>
 }

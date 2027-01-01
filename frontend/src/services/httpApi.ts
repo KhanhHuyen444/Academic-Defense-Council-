@@ -20,7 +20,10 @@ import type {
   TurnResult,
   UploadDocument,
 } from '@/types/api'
-import { ApiError, isApiErrorCode, type ApiErrorCode } from './apiError'
+import { ApiError, CreationError, isApiErrorCode, type ApiErrorCode } from './apiError'
+import { validateUpload } from './validateUpload'
+import { sameId, validHistory } from './defenseRecovery'
+import { shape, time as utcTimestamp, transcript, uuid } from './reviewApi.validation'
 
 export const DEFAULT_API_BASE_URL = 'http://localhost:4000'
 export const UPLOAD_TIMEOUT_MS = 60_000
@@ -28,14 +31,33 @@ export const READ_TIMEOUT_MS = 15_000
 export const DEFENSE_TURN_TIMEOUT_MS = 130_000
 export const END_SESSION_TIMEOUT_MS = 30_000
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DOC_STATUSES: readonly DocumentStatus[] = ['UPLOADED', 'PROCESSING', 'READY', 'FAILED']
 const SESSION_STATUSES: readonly SessionStatus[] = ['ACTIVE', 'COMPLETED', 'FAILED_SYSTEM']
 const CONDITIONS: readonly ExperimentCondition[] = ['A', 'B', 'C']
 const AGENTS: readonly AgentRole[] = ['RESEARCH_AGENT', 'METHOD_AGENT', 'CRITICAL_REVIEWER']
 const STRATEGIES: readonly QuestionStrategy[] = ['OPENING', 'CLARIFY', 'PROBE', 'MOVE_ON']
 
+type Creation = 'upload' | 'create'
+const rejections: Record<Creation, ApiErrorCode[]> = {
+  upload: ['INVALID_UUID','FILE_REQUIRED','TITLE_REQUIRED','INVALID_TITLE','INVALID_FILE_NAME','UNEXPECTED_FIELD',
+    'TOO_MANY_FILES','INVALID_MULTIPART','INVALID_USER','NOT_AUTHORIZED','DOCUMENT_NOT_FOUND','DOCUMENT_EXISTS',
+    'FILE_TOO_LARGE','UNSUPPORTED_MEDIA_TYPE','INVALID_PDF'],
+  create: ['INVALID_THESIS_ID','INVALID_JSON','INVALID_REQUEST','UNEXPECTED_FIELD','INVALID_USER','NOT_AUTHORIZED',
+    'DOCUMENT_NOT_FOUND','DOCUMENT_NOT_READY','REQUEST_TOO_LARGE','UNSUPPORTED_CONTENT_TYPE',
+    'QUESTION_PROVIDER_ERROR','QUESTION_PROVIDER_UNAVAILABLE','QUESTION_PROVIDER_TIMEOUT'],
+}
+
+function creationFailure(operation: Creation, status: number, data: unknown) {
+  if (shape(data, 'error') && shape(data.error, 'code message') && typeof data.error.message === 'string' &&
+    isApiErrorCode(data.error.code) && rejections[operation].includes(data.error.code)) {
+    const error = new ApiError(data.error.code, operation === 'upload')
+    if (error.status === status) return error
+  }
+  return new CreationError(operation)
+}
+
 export interface HttpOptions {
+  onCreationStart?: (operation: Creation) => void
   baseUrl?: string
   fetchImpl?: typeof fetch
   timeouts?: Partial<{
@@ -50,9 +72,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_RE.test(value)
-}
+const isUuid = uuid
 
 function isIsoDate(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -228,33 +248,73 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
       timeoutCode: ApiErrorCode
       notFoundCode?: ApiErrorCode
       form?: boolean
+      signal?: AbortSignal
+      defense?: boolean
+      creation?: Creation
     },
   ): Promise<unknown> {
     const actorRole = currentStudentRole()
     const controller = new AbortController()
-    const timer = globalThis.setTimeout(() => controller.abort(), init.timeoutMs)
+    if (init.signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    let stop: (cancelled: boolean) => void
+    const interrupted = new Promise<never>((_, reject) => {
+      stop = cancelled => {
+        reject(init.creation ? new CreationError(init.creation, !cancelled)
+          : cancelled ? new DOMException('Cancelled', 'AbortError')
+          : new ApiError(init.defense ? 'SESSION_COMMIT_UNKNOWN' : init.timeoutCode))
+        controller.abort()
+      }
+    })
+    const cancel = () => stop(true)
+    init.signal?.addEventListener('abort', cancel, { once: true })
+    const bounded = !!init.creation || init.defense || !!init.signal
+    const timer = globalThis.setTimeout(() => bounded ? stop(false) : controller.abort(), init.timeoutMs)
 
-    try {
+    async function send() {
+      if (init.creation) options.onCreationStart?.(init.creation)
       const response = await fetchFn(`${baseUrl}/api${path}`, {
         method: init.method,
         body: init.body,
+        ...(bounded ? { cache: 'no-store', redirect: 'error' } as const : {}),
         headers: {
+          ...(bounded ? { Accept: 'application/json' } : {}),
           'x-demo-role': actorRole,
           ...init.headers,
         },
         signal: controller.signal,
       })
 
-      let parsed: unknown = null
+      let parsed: unknown
       try {
         parsed = await response.json()
       } catch {
+        if (init.creation) throw new CreationError(init.creation)
+        if (init.defense) throw new ApiError('SESSION_COMMIT_UNKNOWN')
         if (!response.ok) {
           throw new ApiError(mapHttpStatusToError(response.status, init.notFoundCode), init.form)
         }
         throw new ApiError('INTERNAL_ERROR')
       }
 
+      if (init.creation) {
+        if (!response.ok || response.status !== 201) throw creationFailure(init.creation, response.status, parsed)
+        return parsed
+      }
+      if (init.defense && (!response.ok || response.status !== 200)) {
+        // Only a contract rejection with a consistent status proves that the write failed.
+        if (shape(parsed, 'error') && shape(parsed.error, 'code message') &&
+          typeof parsed.error.message === 'string' && isApiErrorCode(parsed.error.code)) {
+          const rejected = new ApiError(parsed.error.code)
+          if (rejected.status === response.status && [
+            'INVALID_SESSION_ID','INVALID_TURN_ID','INVALID_ANSWER','INVALID_INPUT_MODE','INVALID_JSON',
+            'INVALID_REQUEST','UNEXPECTED_FIELD','INVALID_USER','NOT_AUTHORIZED','SESSION_NOT_FOUND',
+            'TURN_NOT_FOUND','SESSION_COMPLETED','SESSION_FAILED_SYSTEM','TURN_ALREADY_ANSWERED',
+            'TURN_CONFLICT','REQUEST_TOO_LARGE','UNSUPPORTED_CONTENT_TYPE','QUESTION_PROVIDER_ERROR',
+            'QUESTION_PROVIDER_UNAVAILABLE','QUESTION_PROVIDER_TIMEOUT',
+          ].includes(parsed.error.code)) throw rejected
+        }
+        throw new ApiError('SESSION_COMMIT_UNKNOWN')
+      }
       if (!response.ok) {
         const code = isRecord(parsed) && isRecord(parsed.error) ? parsed.error.code : undefined
         if (isApiErrorCode(code)) {
@@ -263,29 +323,52 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
         throw new ApiError(mapHttpStatusToError(response.status, init.notFoundCode), init.form)
       }
 
+      if (bounded && response.status !== 200) throw new ApiError('INTERNAL_ERROR')
       return parsed
+    }
+    try {
+      return bounded ? await Promise.race([send(), interrupted]) : await send()
     } catch (error) {
+      if (init.creation && !(error instanceof ApiError)) throw new CreationError(init.creation)
+      if (init.signal?.aborted && !init.creation) throw new DOMException('Cancelled', 'AbortError')
       if (error instanceof ApiError) throw error
+      if (init.defense) throw new ApiError('SESSION_COMMIT_UNKNOWN')
       if (error instanceof DOMException && error.name === 'AbortError') {
         throw new ApiError(init.timeoutCode)
       }
       throw new ApiError('SERVICE_UNAVAILABLE')
     } finally {
       globalThis.clearTimeout(timer)
+      init.signal?.removeEventListener('abort', cancel)
     }
   }
 
+  async function defensePost<T>(id: string, action: 'turns' | 'end', body: object,
+    signal: AbortSignal | undefined, decode: (data: unknown) => T): Promise<T> {
+    const data = await requestJson(`/sessions/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      timeoutMs: action === 'turns' ? timeouts.defenseMs : timeouts.endMs,
+      timeoutCode: 'SESSION_COMMIT_UNKNOWN', signal, defense: true,
+    })
+    try { return decode(data) }
+    catch { throw new ApiError('SESSION_COMMIT_UNKNOWN') }
+  }
+
   return {
-    async uploadDocument(body, progress) {
+    async uploadDocument(body, progress, signal) {
       if (!(body?.file instanceof File)) throw new ApiError('FILE_REQUIRED')
       if (typeof body.title !== 'string' || !body.title.trim()) throw new ApiError('TITLE_REQUIRED')
+      const { file, title } = body
+      await validateUpload(file, title)
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
 
       const form = new FormData()
-      form.append('file', body.file)
-      form.append('title', body.title)
+      form.append('file', file)
+      form.append('title', title)
 
       progress?.(15)
       const data = await requestJson('/documents/upload', {
+        creation: 'upload', signal,
         method: 'POST',
         body: form,
         timeoutMs: timeouts.uploadMs,
@@ -294,12 +377,8 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
         form: true,
       })
 
-      requireValid(
-        isRecord(data) &&
-          isUuid(data.thesis_id) &&
-          typeof data.status === 'string' &&
-          (DOC_STATUSES as readonly string[]).includes(data.status),
-      )
+      if (!shape(data, 'thesis_id status') || !uuid(data.thesis_id) || data.status !== 'UPLOADED')
+        throw new CreationError('upload')
 
       try {
         progress?.(100)
@@ -309,23 +388,24 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
 
       const result: UploadDocument = {
         thesis_id: data.thesis_id,
-        status: data.status as DocumentStatus,
+        status: data.status,
       }
       return result
     },
 
-    async getDocumentStatus(thesisId) {
+    async getDocumentStatus(thesisId, signal) {
       if (!isUuid(thesisId)) throw new ApiError('INVALID_UUID')
       const data = await requestJson(`/documents/${encodeURIComponent(thesisId)}/status`, {
         method: 'GET',
         timeoutMs: timeouts.readMs,
         timeoutCode: 'SERVICE_UNAVAILABLE',
         notFoundCode: 'DOCUMENT_NOT_FOUND',
+        signal,
       })
 
       requireValid(
         isRecord(data) &&
-          isUuid(data.thesis_id) &&
+          isUuid(data.thesis_id) && sameId(data.thesis_id, thesisId) &&
           typeof data.status === 'string' &&
           (DOC_STATUSES as readonly string[]).includes(data.status) &&
           (data.total_pages === null ||
@@ -336,6 +416,7 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
 
       const domain_context =
         data.domain_context === null ? null : validateDomainContext(data.domain_context)
+      requireValid(!domain_context || sameId(domain_context.thesis_id, data.thesis_id))
 
       const info: DocumentInfo = {
         thesis_id: data.thesis_id,
@@ -346,9 +427,11 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
       return info
     },
 
-    async createSession(body) {
-      if (!isRecord(body) || !isUuid(body.thesis_id)) throw new ApiError('INVALID_THESIS_ID')
+    async createSession(body, signal) {
+      if (!isRecord(body) || !uuid(body.thesis_id)) throw new ApiError('INVALID_THESIS_ID')
+      const thesisId = body.thesis_id
       const data = await requestJson('/sessions', {
+        creation: 'create', signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ thesis_id: body.thesis_id }),
@@ -357,56 +440,48 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
         notFoundCode: 'DOCUMENT_NOT_FOUND',
       })
 
-      const summary = validateSessionSummary(data)
-      requireValid(isRecord(data))
-      const current_turn = validateTurn(data.current_turn)
-      requireValid(current_turn.student_answer === undefined)
-      return { ...summary, current_turn: current_turn as PendingTurn }
+      if (!shape(data, 'session_id thesis_id condition status started_at ended_at current_turn') ||
+        !uuid(data.session_id) || !uuid(data.thesis_id) || !sameId(data.thesis_id, thesisId) ||
+        data.status !== 'ACTIVE' || data.ended_at !== null || !utcTimestamp(data.started_at) ||
+        !isRecord(data.current_turn) || data.current_turn.strategy !== 'OPENING' ||
+        'student_answer' in data.current_turn || 'input_mode' in data.current_turn || !transcript([data.current_turn]))
+        throw new CreationError('create')
+      try {
+        return { ...validateSessionSummary(data), current_turn: validateTurn(data.current_turn) as PendingTurn }
+      } catch {
+        throw new CreationError('create')
+      }
     },
 
-    async submitTurn(sessionId, body) {
-      if (!isUuid(sessionId)) throw new ApiError('INVALID_SESSION_ID')
-      if (!isRecord(body) || !isUuid(body.turn_id)) throw new ApiError('INVALID_TURN_ID')
+    async submitTurn(sessionId, body, signal) {
+      if (!uuid(sessionId)) throw new ApiError('INVALID_SESSION_ID')
+      if (!isRecord(body) || !uuid(body.turn_id)) throw new ApiError('INVALID_TURN_ID')
       if (body.input_mode !== 'CHAT' && body.input_mode !== 'VOICE') {
         throw new ApiError('INVALID_INPUT_MODE')
       }
 
-      const data = await requestJson(`/sessions/${encodeURIComponent(sessionId)}/turns`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          turn_id: body.turn_id,
-          student_answer: body.student_answer,
-          input_mode: body.input_mode,
-        }),
-        timeoutMs: timeouts.defenseMs,
-        timeoutCode: 'QUESTION_PROVIDER_TIMEOUT',
+      const { turn_id, student_answer, input_mode } = body
+      return defensePost<TurnResult>(sessionId, 'turns', { turn_id, student_answer, input_mode }, signal, data => {
+        requireValid(shape(data, 'session_id status answered_turn next_turn') &&
+          typeof data.session_id === 'string' && sameId(data.session_id, sessionId) &&
+          (data.status === 'ACTIVE' || data.status === 'COMPLETED' || data.status === 'FAILED_SYSTEM'))
+        const answered = validateTurn(data.answered_turn)
+        requireValid(sameId(answered.turn_id, turn_id) && answered.student_answer !== undefined &&
+          answered.student_answer === student_answer && answered.input_mode === input_mode)
+        const next = data.next_turn === null ? null : validateTurn(data.next_turn)
+        requireValid((data.status === 'ACTIVE') === !!next)
+        if (next) requireValid(uuid(next.turn_id) && !sameId(next.turn_id, turn_id) &&
+          next.turn_index === answered.turn_index + 1 && next.student_answer === undefined &&
+          isRecord(data.next_turn) && !('input_mode' in data.next_turn))
+        return { session_id: data.session_id, status: data.status,
+          answered_turn: answered as AnsweredTurn, next_turn: next as PendingTurn | null }
       })
-
-      requireValid(
-        isRecord(data) &&
-          isUuid(data.session_id) &&
-          typeof data.status === 'string' &&
-          (SESSION_STATUSES as readonly string[]).includes(data.status),
-      )
-
-      const answered = validateTurn(data.answered_turn)
-      requireValid(answered.student_answer !== undefined && answered.input_mode !== undefined)
-      const next = data.next_turn === null ? null : validateTurn(data.next_turn)
-      if (next !== null) requireValid(next.student_answer === undefined)
-
-      const result: TurnResult = {
-        session_id: data.session_id,
-        status: data.status as SessionStatus,
-        answered_turn: answered as AnsweredTurn,
-        next_turn: next as PendingTurn | null,
-      }
-      return result
     },
 
-    async getSession(sessionId) {
+    async getSession(sessionId, signal) {
       if (!isUuid(sessionId)) throw new ApiError('INVALID_SESSION_ID')
       const data = await requestJson(`/sessions/${encodeURIComponent(sessionId)}`, {
+        signal,
         method: 'GET',
         timeoutMs: timeouts.readMs,
         timeoutCode: 'SERVICE_UNAVAILABLE',
@@ -416,7 +491,8 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
       requireValid(
         isRecord(data) &&
           (data.current_turn_id === null || isUuid(data.current_turn_id)) &&
-          Array.isArray(data.turns),
+          Array.isArray(data.turns) && data.turns.every(turn => isRecord(turn) &&
+            ('student_answer' in turn) === ('input_mode' in turn)),
       )
 
       const transcript: Transcript = {
@@ -424,22 +500,21 @@ export function createHttpApi(role: () => UserRole, options: HttpOptions = {}): 
         current_turn_id: data.current_turn_id,
         turns: data.turns.map(validateTurn),
       }
+      requireValid(validHistory(transcript, sessionId))
       return transcript
     },
 
-    async endSession(sessionId, body = {}) {
-      if (!isUuid(sessionId)) throw new ApiError('INVALID_SESSION_ID')
+    async endSession(sessionId, body = {}, signal) {
+      if (!uuid(sessionId)) throw new ApiError('INVALID_SESSION_ID')
       if (!isRecord(body) || Object.keys(body).length > 0) throw new ApiError('UNEXPECTED_FIELD')
 
-      const data = await requestJson(`/sessions/${encodeURIComponent(sessionId)}/end`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        timeoutMs: timeouts.endMs,
-        timeoutCode: 'SERVICE_UNAVAILABLE',
+      return defensePost(sessionId, 'end', {}, signal, data => {
+        requireValid(shape(data, 'session_id thesis_id condition status started_at ended_at'))
+        const summary = validateSessionSummary(data)
+        requireValid(sameId(summary.session_id, sessionId) && uuid(summary.thesis_id) &&
+          summary.status === 'COMPLETED' && !!summary.ended_at)
+        return summary
       })
-
-      return validateSessionSummary(data)
     },
 
     async getRecentSessions() {

@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CircleCheck, Clock3, RotateCcw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { isInteractiveDemo } from '../review.demo'
-import type { reviewStorage } from '../review.storage'
+import type { LecturerSummary } from '@/services/reviewApi'
 import type { ReviewStatus } from '../review.types'
 import styles from '../review.module.css'
 
-type Row = ReturnType<ReturnType<typeof reviewStorage>['list']>[number] & {
+type Row = Pick<LecturerSummary, 'session_id' | 'student' | 'thesis_title'> & {
+  review_status: ReviewStatus | null
+  error?: string | null
+  practice?: boolean
   count?: number
   started_at?: string
 }
@@ -47,10 +49,11 @@ export function StatusLabel({ status }: { status: ReviewStatus }) {
 
 interface Props {
   rows: Row[]
-  onOpen: (id: string) => void
+  onOpen?: (id: string) => void
+  mock?: boolean
 }
 
-export function ReviewFolderList({ rows, onOpen }: Props) {
+export function ReviewFolderList({ rows, onOpen, mock = false }: Props) {
   const [filter, setFilter] = useState<typeof filters[number]>('ALL')
   const [query, setQuery] = useState('')
   const term = normalize(query)
@@ -85,12 +88,12 @@ export function ReviewFolderList({ rows, onOpen }: Props) {
         </p>}
         {visible.length ? <ul className={visible.length === 4 ? 'grid gap-x-6 gap-y-6 md:grid-cols-2' : 'grid gap-x-6 gap-y-6 md:grid-cols-2 xl:grid-cols-3'}>
           {visible.map(row => {
-            const isDemo = isInteractiveDemo(row.session_id)
+            const isDemo = mock && row.practice
             return (
             <li key={row.session_id} className="min-w-0">
               <Link id={'folder-' + row.session_id} className={styles.folder}
                 to={'?sessionId=' + row.session_id} state={{ fromDesk: true }}
-                onClick={() => onOpen(row.session_id)}>
+                onClick={() => onOpen?.(row.session_id)}>
                 <span className={styles.tab}>
                   {isDemo ? 'Thực hành' : 'Hồ sơ ' + String(rows.indexOf(row) + 1).padStart(2, '0')}
                 </span>
@@ -98,9 +101,9 @@ export function ReviewFolderList({ rows, onOpen }: Props) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {row.review_status ? <StatusLabel status={row.review_status} /> :
                       <span className="text-xs font-medium text-status-danger">Lỗi lưu trữ</span>}
-                    {isDemo
+                    {mock && (isDemo
                       ? <span className={styles.demoTag}>Thực hành duyệt</span>
-                      : <span className="text-[11px] tracking-widest text-muted-foreground">DEMO</span>}
+                      : <span className="text-[11px] tracking-widest text-muted-foreground">DEMO</span>)}
                   </div>
                   <h2 className="mt-3.5 mb-4 grow text-lg leading-[1.4] font-semibold tracking-tight text-balance sm:text-[19px]">
                     {displayText(row.thesis_title)}
@@ -110,6 +113,7 @@ export function ReviewFolderList({ rows, onOpen }: Props) {
                     {row.started_at && <time dateTime={row.started_at}>{formatDate(row.started_at)}</time>}
                     {row.count !== undefined && <span>{row.count} lượt hỏi đáp</span>}
                   </p>
+                  {!mock && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">Mã phiên · {row.session_id}</p>}
                   <span className="mt-3.5 flex items-center justify-between border-t pt-3 text-sm font-semibold text-primary">
                     {isDemo ? 'Bắt đầu thực hành' : 'Mở biên bản'} <ArrowRight size={18} aria-hidden />
                   </span>
@@ -119,7 +123,7 @@ export function ReviewFolderList({ rows, onOpen }: Props) {
             )
           })}
         </ul> : <div className="border-y border-dashed border-border-strong py-12 text-center">
-          <p role="status" className="font-medium">{term ? 'Không tìm thấy hồ sơ phù hợp.' :
+          <p role="status" className="font-medium">{term && (mock || !matches.length) ? 'Không tìm thấy hồ sơ phù hợp.' :
             filter === 'ALL' ? 'Chưa có hồ sơ.' : 'Chưa có hồ sơ ' + labels[filter].toLowerCase() + '.'}</p>
           {(term || filter !== 'ALL') && <Button className="mt-3 bg-transparent text-primary enabled:hover:bg-muted"
             onClick={() => { setFilter('ALL'); setQuery('') }}>Xem tất cả hồ sơ</Button>}

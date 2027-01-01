@@ -72,6 +72,7 @@ function CitationNote({ note }: { note: Note }) {
 }
 
 interface TurnProps {
+  preserveText: boolean
   id: string
   turn: ReviewTurn
   notes: Note[]
@@ -79,18 +80,18 @@ interface TurnProps {
   onToggle: () => void
 }
 
-function TranscriptTurn({ id, turn, notes, expanded, onToggle }: TurnProps) {
+function TranscriptTurn({ id, turn, notes, expanded, onToggle, preserveText }: TurnProps) {
   const expertConfig = COUNCIL_EXPERT_BY_ROLE[turn.agent_role]
   const expert = expertConfig?.name ?? 'Chuyên gia hội đồng'
   const ExpertIcon = expertConfig ? EXPERT_ICONS[expertConfig.iconKey] : null
   const accent = expertConfig ? `var(${expertConfig.accentVar})` : undefined
   const strategy = Object.hasOwn(strategies, turn.strategy) ? strategies[turn.strategy] : null
-  const question = turn.raw_ai_question.replace(/^\[DEMO\]\s*/, '')
-  const answer = turn.student_answer?.replace(/^\[DEMO\]\s*/, '')
-  const rawMode = (turn as { input_mode?: string }).input_mode
+  const question = preserveText ? turn.raw_ai_question : turn.raw_ai_question.replace(/^\[DEMO\]\s*/, '')
+  const answer = preserveText ? turn.student_answer : turn.student_answer?.replace(/^\[DEMO\]\s*/, '')
+  const rawMode = turn.input_mode
   const modeLabel = rawMode ? (INPUT_MODE_LABELS[rawMode] ?? rawMode) : null
   return (
-    <li className={styles.turn}>
+    <li className={styles.turn} data-turn-index={turn.turn_index} data-turn-id={turn.turn_id}>
       <h3>
         <button type="button" className={styles.turnToggle} aria-expanded={expanded}
           aria-controls={id} onClick={onToggle}>
@@ -141,8 +142,9 @@ function TranscriptTurn({ id, turn, notes, expanded, onToggle }: TurnProps) {
   )
 }
 
-export function SessionTranscript({ turns }: { turns: readonly ReviewTurn[] }) {
-  const prefix = useId()
+export function SessionTranscript({ turns, sessionId }: { turns: readonly ReviewTurn[]; sessionId?: string }) {
+  const instance = useId()
+  const prefix = sessionId ? instance + '-' + sessionId : instance
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const entries = orderedTurns(turns, prefix)
   const allOpen = entries.every(({ id }) => !closed.has(id))
@@ -157,7 +159,7 @@ export function SessionTranscript({ turns }: { turns: readonly ReviewTurn[] }) {
   }
 
   return (
-    <section className={styles.transcript} aria-labelledby={prefix + '-title'}>
+    <section className={styles.transcript} data-session-id={sessionId} aria-labelledby={prefix + '-title'}>
       <div className={styles.transcriptHeader}>
         <div>
           <p className={styles.stepLabel}>Bước 1 · Biên bản phản biện</p>
@@ -172,7 +174,7 @@ export function SessionTranscript({ turns }: { turns: readonly ReviewTurn[] }) {
       </div>
       {turns.length ? (
         <ol id={prefix + '-list'}>
-          {entries.map(entry => <TranscriptTurn key={entry.id} {...entry}
+          {entries.map(entry => <TranscriptTurn key={entry.turn.turn_id} {...entry} preserveText={!!sessionId}
             expanded={!closed.has(entry.id)} onToggle={() => toggle(entry.id)} />)}
         </ol>
       ) : <p className="mt-5 text-muted-foreground">Chưa có lượt phản biện.</p>}
