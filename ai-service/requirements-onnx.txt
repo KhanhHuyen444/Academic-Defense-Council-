@@ -1,0 +1,5 @@
+-r requirements.txt
+# Runtime tested with the pinned tokenizer and pooling implementation.
+sentence-transformers==6.3.0
+transformers==5.27.1
+onnxruntime==1.32.0

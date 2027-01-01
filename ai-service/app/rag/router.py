@@ -20,6 +20,7 @@ from app.adapters.llm_adapter import (
     LLMTransientError,
 )
 from app.models.state import validate_non_nil_uuid
+from app.rag.embedder import EmbeddingBackendError
 from app.rag.pipeline import (
     EmbeddingValidationError,
     IngestResponse,
@@ -203,6 +204,12 @@ def _map_rag_exception(exc: Exception) -> RAGAPIError:
             status_code=422,
             error_code="INVALID_PDF",
             message="Tệp PDF rỗng hoặc không trích xuất được văn bản hợp lệ.",
+        )
+    if isinstance(exc, EmbeddingBackendError):
+        return RAGAPIError(
+            status_code=500,
+            error_code="EMBEDDING_ERROR",
+            message="Không thể khởi tạo hoặc chạy mô hình embedding.",
         )
     if isinstance(exc, EmbeddingValidationError):
         return RAGAPIError(

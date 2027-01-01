@@ -5,15 +5,17 @@ import random
 import re
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Type, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Type, TypeVar
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
-from app.models.state import AgentRole, StrategyType, TechnicalLogRecord
+from app.models.state import AgentRole, LLMPhase, StrategyType, TechnicalLogRecord
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -76,6 +78,21 @@ class LLMResponse(BaseModel):
     output_tokens: Optional[int] = None
     latency_ms: int
     attempt: int = 1
+    provider: Optional[str] = None
+    total_tokens: Optional[int] = None
+
+
+_versions = ContextVar("assessment_versions", default=None)
+
+
+@contextmanager
+def assessment_versions(prompt_version: str, rubric_version: str):
+    """Include failures and retries without sharing request state across workers."""
+    token = _versions.set((prompt_version, rubric_version))
+    try:
+        yield
+    finally:
+        _versions.reset(token)
 
 
 class TechnicalLogger:
@@ -85,10 +102,15 @@ class TechnicalLogger:
         self._records: List[TechnicalLogRecord] = []
 
     def record(self, entry: TechnicalLogRecord) -> TechnicalLogRecord:
+        versions = _versions.get()
+        if versions and entry.phase == "ASSESSMENT_EVALUATION":
+            entry = entry.model_copy(update={"prompt_version": versions[0],
+                                             "rubric_version": versions[1]})
         self._records.append(entry)
         logger.info(
             "llm_call call_id=%s phase=%s model=%s attempt=%s status=%s latency_ms=%s "
-            "input_tokens=%s output_tokens=%s error_code=%s",
+            "input_tokens=%s output_tokens=%s total_tokens=%s provider=%s error_code=%s "
+            "prompt_version=%s rubric_version=%s retry_count=%s",
             entry.call_id,
             entry.phase,
             entry.model_name,
@@ -97,12 +119,25 @@ class TechnicalLogger:
             entry.latency_ms,
             entry.input_tokens,
             entry.output_tokens,
+            entry.total_tokens,
+            entry.provider,
             entry.error_code,
+            entry.prompt_version,
+            entry.rubric_version,
+            entry.attempt - 1,
         )
         return entry
 
     def has_call(self, call_id: str) -> bool:
         return any(item.call_id == call_id for item in self._records)
+
+    def annotate_versions(self, call_id: str, *, prompt_version: str, rubric_version: str) -> None:
+        """Enrich the existing internal record without adding another call."""
+        for idx in range(len(self._records) - 1, -1, -1):
+            if self._records[idx].call_id == call_id:
+                self._records[idx] = self._records[idx].model_copy(update={
+                    "prompt_version": prompt_version, "rubric_version": rubric_version})
+                return
 
     def mark_failed(
         self,
@@ -123,6 +158,9 @@ class TechnicalLogger:
                     }
                 )
                 self._records[idx] = updated
+                if updated.phase == "ASSESSMENT_EVALUATION":
+                    logger.info("assessment_validation call_id=%s status=FAILED error_code=%s",
+                                updated.call_id, updated.error_code)
                 return updated
         return None
 
@@ -243,7 +281,7 @@ class BaseLLMAdapter(ABC):
         json_mode: bool = False,
         response_schema: Optional[Type[BaseModel]] = None,
         *,
-        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        phase: LLMPhase = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
     ) -> LLMResponse:
@@ -255,7 +293,7 @@ class BaseLLMAdapter(ABC):
         user_prompt: str,
         schema: Type[TModel],
         *,
-        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        phase: LLMPhase = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
     ) -> tuple[TModel, LLMResponse]:
@@ -393,7 +431,7 @@ class GeminiAdapter(BaseLLMAdapter):
         json_mode: bool = False,
         response_schema: Optional[Type[BaseModel]] = None,
         *,
-        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        phase: LLMPhase = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
         log_on_success: bool = True,
@@ -437,11 +475,14 @@ class GeminiAdapter(BaseLLMAdapter):
                 usage = getattr(resp, "usage_metadata", None)
                 input_tokens = getattr(usage, "prompt_token_count", None)
                 output_tokens = getattr(usage, "candidates_token_count", None)
+                total_tokens = getattr(usage, "total_token_count", None)
                 if not isinstance(text, str) or not text.strip():
                     self.technical_logger.record(
                         TechnicalLogRecord(
                             call_id=call_id,
                             model_name=self.model_name,
+                            provider="gemini",
+                            total_tokens=total_tokens,
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
                             latency_ms=latency_ms,
@@ -460,6 +501,8 @@ class GeminiAdapter(BaseLLMAdapter):
                         TechnicalLogRecord(
                             call_id=call_id,
                             model_name=self.model_name,
+                            provider="gemini",
+                            total_tokens=total_tokens,
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
                             latency_ms=latency_ms,
@@ -478,6 +521,8 @@ class GeminiAdapter(BaseLLMAdapter):
                     output_tokens=output_tokens,
                     latency_ms=latency_ms,
                     attempt=attempt_idx + 1,
+                    provider="gemini",
+                    total_tokens=total_tokens,
                 )
             except Exception as exc:
                 latency_ms = int((time.perf_counter() - start) * 1000)
@@ -490,6 +535,7 @@ class GeminiAdapter(BaseLLMAdapter):
                         TechnicalLogRecord(
                             call_id=call_id,
                             model_name=self.model_name,
+                            provider="gemini",
                             input_tokens=None,
                             output_tokens=None,
                             latency_ms=latency_ms,
@@ -521,7 +567,7 @@ class GeminiAdapter(BaseLLMAdapter):
         json_mode: bool = False,
         response_schema: Optional[Type[BaseModel]] = None,
         *,
-        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        phase: LLMPhase = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
     ) -> LLMResponse:
@@ -542,7 +588,7 @@ class GeminiAdapter(BaseLLMAdapter):
         user_prompt: str,
         schema: Type[TModel],
         *,
-        phase: Literal["QUESTION_GENERATION", "ANSWER_CLASSIFICATION"] = "QUESTION_GENERATION",
+        phase: LLMPhase = "QUESTION_GENERATION",
         agent_role: Optional[AgentRole] = None,
         strategy: Optional[StrategyType] = None,
     ) -> tuple[TModel, LLMResponse]:

@@ -17,6 +17,7 @@ from app.rag.router import (
     rag_api_exception_response,
     router as rag_router,
 )
+from app.assessment.router import router as assessment_router
 
 load_ai_service_env()
 
@@ -52,6 +53,7 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
 
 app.include_router(rag_router)
 app.include_router(defense_router)
+app.include_router(assessment_router)
 
 
 @app.get("/health")

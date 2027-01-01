@@ -14,6 +14,7 @@ from app.rag.chunker import DocumentChunk, chunk_pages
 from app.rag.domain_extractor import extract_domain_context
 from app.rag.embedder import EXPECTED_EMBEDDING_DIM, LocalEmbedder, get_embedder
 from app.rag.pdf_parser import PageContent, parse_pdf
+from app.rag.timing import stage
 from app.rag.vector_store import RetrievedChunk, search_similar_chunks, upsert_document_chunks
 
 
@@ -74,13 +75,15 @@ def process_pdf_local(
     embedder: Optional[LocalEmbedder] = None,
 ) -> Tuple[List[PageContent], List[DocumentChunk], List[List[float]]]:
     """Chạy Parser + Chunking + Embedding local (không cần DB hay LLM API key)."""
-    pages = parse_pdf(file_path)
-    chunks = chunk_pages(
-        pages=pages,
-        thesis_id=thesis_id,
-        chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap,
-    )
+    with stage("pdf_parsing"):
+        pages = parse_pdf(file_path)
+    with stage("chunking"):
+        chunks = chunk_pages(
+            pages=pages,
+            thesis_id=thesis_id,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
     emb_model = embedder or get_embedder()
     embeddings = emb_model.embed_texts([c.content for c in chunks])
     return pages, chunks, embeddings
@@ -112,6 +115,17 @@ def _validate_embedding_vector(emb: Sequence[float], label: str) -> None:
         raise EmbeddingValidationError(f"{label} không được là zero vector.")
 
 
+def _validate_document_embedding(emb: Sequence[float], label: str) -> None:
+    # Only accelerate the common document path. Preserve validation errors
+    # and the original semantics for mixed types and other sequences.
+    if type(emb) is list and len(emb) == EXPECTED_EMBEDDING_DIM and all(
+        t is float for t in map(type, emb)
+    ):
+        if all(map(math.isfinite, emb)) and any(v != 0.0 for v in emb):
+            return
+    _validate_embedding_vector(emb, label)
+
+
 def _validate_chunks_and_embeddings(
     chunks: Sequence[DocumentChunk],
     embeddings: Sequence[Sequence[float]],
@@ -124,9 +138,10 @@ def _validate_chunks_and_embeddings(
     for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
         if not chunk.content or not chunk.content.strip():
             raise InvalidPDFError(f"Chunk tại vị trí {idx} bị rỗng.")
-        _validate_embedding_vector(emb, f"Embedding tại vị trí {idx}")
+        _validate_document_embedding(emb, f"Embedding tại vị trí {idx}")
 
 
+@stage("ingest_total")
 def ingest_document(
     thesis_id: str,
     file_path: str | Path,
@@ -148,24 +163,27 @@ def ingest_document(
         chunk_overlap=chunk_overlap,
         embedder=embedder,
     )
-    _validate_chunks_and_embeddings(chunks, embeddings)
+    with stage("embedding_validation"):
+        _validate_chunks_and_embeddings(chunks, embeddings)
 
     # Hoàn tất trích xuất và kiểm tra DomainContext trước khi chạm vào bảng document_chunks
-    domain_context = extract_domain_context(
-        pages=pages,
-        thesis_id=canonical_thesis_id,
-        adapter=llm_adapter,
-    )
-    if domain_context.thesis_id.lower() != canonical_thesis_id:
-        raise ValueError("DomainContext.thesis_id không khớp thesis_id của tài liệu.")
+    with stage("domain_context"):
+        domain_context = extract_domain_context(
+            pages=pages,
+            thesis_id=canonical_thesis_id,
+            adapter=llm_adapter,
+        )
+        if domain_context.thesis_id.lower() != canonical_thesis_id:
+            raise ValueError("DomainContext.thesis_id không khớp thesis_id của tài liệu.")
 
     if store_to_db:
-        upsert_document_chunks(
-            thesis_id=canonical_thesis_id,
-            chunks=chunks,
-            embeddings=embeddings,
-            database_url=database_url,
-        )
+        with stage("database_upsert"):
+            upsert_document_chunks(
+                thesis_id=canonical_thesis_id,
+                chunks=chunks,
+                embeddings=embeddings,
+                database_url=database_url,
+            )
 
     return IngestResponse(
         thesis_id=canonical_thesis_id,
