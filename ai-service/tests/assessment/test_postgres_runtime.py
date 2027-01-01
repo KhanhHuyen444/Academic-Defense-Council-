@@ -156,6 +156,9 @@ class PostgresRuntimeAssessmentTests(unittest.TestCase):
         self.assertEqual(inputs.catalog_version, inputs.catalog.version)
         self.assertEqual(inputs.citation_links, ((2, self.chunk.chunk_id),))
         self.assertEqual(inputs.chunks[0].chunk_id, self.chunk.chunk_id)
+        chunk_sql, chunk_params = cursor.queries[2]
+        self.assertIn("chunk_id = ANY(%s::uuid[])", chunk_sql)
+        self.assertEqual(chunk_params[1], [self.chunk.chunk_id])
 
     def test_postgres_reader_falls_back_to_thesis_chunks_when_no_citations(self):
         cursor = self._build_cursor(found=True, cited=False)

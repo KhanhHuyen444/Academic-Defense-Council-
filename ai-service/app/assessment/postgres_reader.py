@@ -179,10 +179,10 @@ class PostgresProjectionReader:
                         """
                         SELECT chunk_id, page_number, content
                         FROM document_chunks
-                        WHERE thesis_id = %s AND chunk_id = ANY(%s)
+                        WHERE thesis_id = %s AND chunk_id = ANY(%s::uuid[])
                         ORDER BY page_number ASC, chunk_index ASC
                         """,
-                        (str(thesis_id), [str(cid) for cid in cited_ids]),
+                        (str(thesis_id), list(cited_ids)),
                     )
                     chunk_rows = list(cur.fetchall())
 
