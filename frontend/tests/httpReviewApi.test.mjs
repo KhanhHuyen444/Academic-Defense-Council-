@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test'
 import { createServer } from 'vite'
 
 const { structuredClone, Response, AbortController } = globalThis
-let server, create, ApiError
+let server, create, ApiError, validateDetail
 before(async () => {
   server = await createServer({ envDir: false, cacheDir: 'node_modules/.vite-review-api',
     server: { host: '127.0.0.1', port: 0 }, define: {
@@ -13,6 +13,7 @@ before(async () => {
   await server.listen()
   create = (await server.ssrLoadModule('/src/services/reviewApi.ts')).createReviewApi
   ApiError = (await server.ssrLoadModule('/src/services/apiError.ts')).ApiError
+  validateDetail = (await server.ssrLoadModule('/src/services/reviewApi.validation.ts')).detail
 })
 after(async () => server?.close())
 
@@ -239,4 +240,53 @@ test('timeouts cover fetch and JSON, caller cancellation before and after dispat
   await assert.rejects(request, kind('cancelled', true))
   await assert.rejects(api.lock(id, { revision: 1 }, controller.signal), kind('cancelled'))
   assert.equal(calls, 1)
+})
+
+test('D8-2: evidence_turns rejects duplicates, rejects unanswered/whitespace turns, and validates by answered turn_index Set', () => {
+  const turn2Id = 'c0000001-0000-4000-8000-000000000003'
+  const turn3Id = 'd0000001-0000-4000-8000-000000000004'
+
+  // (a) Rejects duplicate evidence_turns [1, 1] within a dimension; allows [1] shared across D1..D5
+  const dupDetail = structuredClone({ ...detail, review: { ...locked, independent_locked: false } })
+  dupDetail.review.independent.dimensions.D1.evidence_turns = [1, 1]
+  assert.equal(validateDetail(dupDetail, id), false)
+
+  const sharedDetail = structuredClone({ ...detail, review: { ...locked, independent_locked: false } })
+  assert.equal(validateDetail(sharedDetail, id), true)
+
+  // (b) Rejects unanswered turn 2 in review.independent and review.independent_draft
+  const unansweredTurn2 = {
+    turn_id: turn2Id, turn_index: 2, created_at: date, agent_role: 'RESEARCH_AGENT',
+    strategy: 'PROBE', raw_ai_question: 'Q2', evidence_chunks: [],
+  }
+  const badIndep = structuredClone({ ...detail, turns: [turn, unansweredTurn2], review: { ...locked, independent_locked: false } })
+  badIndep.review.independent.dimensions.D1.evidence_turns = [2]
+  assert.equal(validateDetail(badIndep, id), false)
+
+  const badDraft = structuredClone({ ...detail, turns: [turn, unansweredTurn2], review: saved })
+  badDraft.review.independent_draft.dimensions.D1.evidence_turns = [2]
+  assert.equal(validateDetail(badDraft, id), false)
+
+  // (c) 3 turns where turn 1 is whitespace-only (not answered) and turns 2, 3 are answered:
+  //     ai_pre_hitl with evidence_turns: [3] MUST be accepted (Set contains 3 even though answered count is 2),
+  //     while evidence_turns: [1] MUST be rejected for both ai_pre_hitl and review.independent.
+  const turns3 = [
+    { ...turn, turn_index: 1, student_answer: '   \t\n ' },
+    { ...turn, turn_id: turn2Id, turn_index: 2, student_answer: 'Answer 2' },
+    { ...turn, turn_id: turn3Id, turn_index: 3, student_answer: 'Answer 3' },
+  ]
+  const validLocked = structuredClone({ ...detail, turns: turns3, review: locked, ai_pre_hitl: ai })
+  for (const k of ['D1', 'D2', 'D3', 'D4', 'D5']) {
+    validLocked.review.independent.dimensions[k].evidence_turns = [2]
+    validLocked.ai_pre_hitl.dimensions[k].evidence_turns = [3]
+  }
+  assert.equal(validateDetail(validLocked, id), true)
+
+  const badAiTurn1 = structuredClone(validLocked)
+  badAiTurn1.ai_pre_hitl.dimensions.D1.evidence_turns = [1]
+  assert.equal(validateDetail(badAiTurn1, id), false)
+
+  const badIndepTurn1 = structuredClone(validLocked)
+  badIndepTurn1.review.independent.dimensions.D1.evidence_turns = [1]
+  assert.equal(validateDetail(badIndepTurn1, id), false)
 })

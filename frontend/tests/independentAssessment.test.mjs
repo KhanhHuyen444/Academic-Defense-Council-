@@ -79,7 +79,7 @@ test('Independent assessment · Chrome', async t => {
     assert.equal(await panel.locator('textarea').first().inputValue(), 'Ghi chú thử\nDòng thứ hai')
     assert.ok(await panel.getByRole('checkbox').first().isChecked())
     await open(2)
-    assert.equal(await panel.getByRole('checkbox').count(), 5)
+    assert.equal(await panel.getByRole('checkbox').count(), 0)
     assert.equal(await panel.locator('textarea').first().inputValue(), '')
     assert.equal(await state.textContent(), 'Chưa lưu')
   })

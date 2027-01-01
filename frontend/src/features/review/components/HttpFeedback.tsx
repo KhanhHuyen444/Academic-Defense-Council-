@@ -56,7 +56,11 @@ export function HttpFeedback({ detail, snapshot, inspect, decision, busy }: {
     <fieldset className="min-w-0" disabled={disabled}>
       {snapshot && <section aria-label="Đối chiếu điểm">
         <FinalComparison scores={scores} onChange={setScores} independent={snapshot.independent}
-          ai={snapshot.ai_pre_hitl} inspect={inspect} indices={detail.turns.map(t => t.turn_index)} />
+          ai={snapshot.ai_pre_hitl} inspect={inspect}
+          indices={detail.turns
+            .filter(t => typeof t.student_answer === 'string' && t.student_answer.trim().length > 0)
+            .map(t => t.turn_index)
+            .sort((a, b) => a - b)} />
       </section>}
       <section aria-labelledby="feedback-title">
         <h2 id="feedback-title">Nhận xét của giảng viên</h2>

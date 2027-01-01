@@ -166,7 +166,10 @@ export function IndependentAssessment({ session, store, http, isDemo = false }: 
   const form = http?.edit ?? edit?.form ?? saved ?? empty
   // Saving a comment changes the record revision without replacing the rubric being edited.
   const revision = edit && edit.base !== JSON.stringify(saved) ? edit.revision : review.revision
-  const indices = turns.map(t => t.turn_index).sort((a, b) => a - b)
+  const indices = turns
+    .filter(t => typeof t.student_answer === 'string' && t.student_answer.trim().length > 0)
+    .map(t => t.turn_index)
+    .sort((a, b) => a - b)
   const locked = review.independent_locked
   const stateText = http ? http.status : locked ? 'Đã khóa đánh giá độc lập' : error ? 'Lưu không thành công'
     : edit ? 'Có thay đổi chưa lưu' : review.independent_draft ? 'Đã lưu nháp' : saved ? 'Đã lưu' : 'Chưa lưu'

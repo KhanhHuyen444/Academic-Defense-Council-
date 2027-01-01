@@ -72,32 +72,36 @@ const axes = ['D1','D2','D3','D4','D5'] as const
 const ai = 'AI_PRE_HITL'
 const independent = 'LECTURER_INDEPENDENT'
 const final = 'FINAL_POST_HITL'
-function rubric(v: Obj, partial: boolean, max?: number) {
+type TurnBound = number | Set<number>
+function rubric(v: Obj, partial: boolean, allowed?: TurnBound) {
   const d = v.dimensions
   return text(v.overall_feedback) && shape(d, axes.join(' ')) && axes.every(k => {
     const row = d[k]
     return shape(row, 'score rationale evidence_turns') && text(row.rationale)
       && ((partial && row.score === null) || [1,2,3,4,'NE-O','NE-V'].some(s => s === row.score))
       && Array.isArray(row.evidence_turns)
-      && row.evidence_turns.every((n: unknown) => positive(n) && (max === undefined || n <= max))
+      && row.evidence_turns.every((n: unknown) => positive(n) && (allowed === undefined
+        ? true
+        : allowed instanceof Set ? allowed.has(n) : n <= allowed))
+      && new Set(row.evidence_turns).size === row.evidence_turns.length
   })
 }
-function assessment(v: unknown, id: string, type: string, max?: number, published = false) {
+function assessment(v: unknown, id: string, type: string, allowed?: TurnBound, published = false) {
   return shape(v, 'session_id scorer_type dimensions overall_feedback',
     type === final && !published ? 'override_reason' : '') &&
-    session(v, id) && v.scorer_type === type && rubric(v, false, max) &&
+    session(v, id) && v.scorer_type === type && rubric(v, false, allowed) &&
     (!('override_reason' in v) || text(v.override_reason))
 }
 function draft(v: unknown) {
   return shape(v, 'comment override_reason') && text(v.comment) && text(v.override_reason)
 }
-function partial(v: unknown, max?: number) {
-  return shape(v, 'dimensions overall_feedback') && rubric(v, true, max)
+function partial(v: unknown, allowed?: TurnBound) {
+  return shape(v, 'dimensions overall_feedback') && rubric(v, true, allowed)
 }
 export function justified(f: FinalAssessment, a: AIAssessment) {
   return !!f.override_reason?.trim() || axes.every(k => f.dimensions[k].score === a.dimensions[k].score)
 }
-export function record(v: unknown, id: string, max?: number): v is ReviewRecord {
+export function record(v: unknown, id: string, allowed?: TurnBound): v is ReviewRecord {
   if (!shape(v, state + ' session_id updated_at draft independent review_reason final_post_hitl lecturer approved_at',
     'independent_draft') || !session(v, id) || !validState(v) || !draft(v.draft)) return false
   if (v.revision === 0) {
@@ -105,24 +109,28 @@ export function record(v: unknown, id: string, max?: number): v is ReviewRecord 
       !shape(v.draft, 'comment override_reason') || v.draft.comment !== '' || v.draft.override_reason !== '') return false
   } else if (!time(v.updated_at)) return false
   if (v.review_reason !== null && (v.review_status !== 'NEEDS_REVIEW' || !name(v.review_reason))) return false
-  if ('independent_draft' in v && (v.independent !== null || !partial(v.independent_draft, max))) return false
-  if (v.independent === null ? v.independent_locked : !assessment(v.independent, id, independent, max)) return false
+  if ('independent_draft' in v && (v.independent !== null || !partial(v.independent_draft, allowed))) return false
+  if (v.independent === null ? v.independent_locked : !assessment(v.independent, id, independent, allowed)) return false
   return v.review_status === 'APPROVED'
-    ? identity(v.lecturer) && time(v.approved_at) && assessment(v.final_post_hitl, id, final, max)
+    ? identity(v.lecturer) && time(v.approved_at) && assessment(v.final_post_hitl, id, final, allowed)
     : v.lecturer === null && v.approved_at === null && v.final_post_hitl === null
 }
 
 export function detail(v: unknown, id: string): v is LecturerDetail {
   if (!shape(v, base + ' current_turn_id turns ai_public ai_pre_hitl review') || !completed(v) ||
-    !session(v, id) || v.current_turn_id !== null || v.ai_public !== false || !transcript(v.turns) ||
-    !record(v.review, id, v.turns.length)) return false
+    !session(v, id) || v.current_turn_id !== null || v.ai_public !== false || !transcript(v.turns)) return false
+  const answered = new Set(
+    v.turns
+      .filter(t => typeof t.student_answer === 'string' && t.student_answer.trim().length > 0)
+      .map(t => t.turn_index),
+  )
+  if (!record(v.review, id, answered)) return false
   if (v.ai_pre_hitl === null) return v.review.review_status !== 'APPROVED'
-  const answered = v.turns.filter(t => t.student_answer !== undefined).length
-  return v.review.independent_locked && answered > 0 && validAI(v.ai_pre_hitl, id, answered)
+  return v.review.independent_locked && answered.size > 0 && validAI(v.ai_pre_hitl, id, answered)
     && (!v.review.final_post_hitl || justified(v.review.final_post_hitl, v.ai_pre_hitl))
 }
-function validAI(v: unknown, id: string, max?: number): v is AIAssessment {
-  return assessment(v, id, ai, max)
+function validAI(v: unknown, id: string, allowed?: TurnBound): v is AIAssessment {
+  return assessment(v, id, ai, allowed)
 }
 function validFinal(v: unknown, id: string): v is FinalAssessment {
   return assessment(v, id, final)

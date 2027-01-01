@@ -201,21 +201,22 @@ test('independent HTTP · partial and complete drafts, exact turns, keyboard, F5
   assert.equal(await second.getAttribute('aria-expanded'), 'true')
   assert.equal(await second.evaluate(el => el === el.ownerDocument.activeElement), true)
   const boxes = form.getByRole('checkbox')
+  assert.equal(await boxes.count(), 10)
+  await boxes.nth(0).check()
   await boxes.nth(1).check()
-  await boxes.nth(2).check()
   assert.equal(server.puts.length, 0)
   await save(page).click()
   await waitText(page, 'Đã lưu')
   const body = server.puts[0]
   assert.deepEqual(Object.keys(body).sort(), ['independent_draft','revision'])
   assert.equal(body.revision, 0)
-  assert.deepEqual(body.independent_draft.dimensions.D1, { score: 1, evidence_turns: [2,3], rationale: reason })
+  assert.deepEqual(body.independent_draft.dimensions.D1, { score: 1, evidence_turns: [1,2], rationale: reason })
   assert.deepEqual(Object.values(body.independent_draft.dimensions).map(d => d.score), [1,null,null,null,null])
   await page.reload()
   await waitText(page, 'Đã lưu')
   assert.equal(await form.locator('textarea').first().inputValue(), reason)
   assert.equal(await overall(page).inputValue(), 'Tổng quan')
-  assert.ok(await boxes.nth(1).isChecked() && await boxes.nth(2).isChecked())
+  assert.ok(await boxes.nth(0).isChecked() && await boxes.nth(1).isChecked())
   for (const [i, value] of [2,3,4,'NE-O','NE-V'].entries()) await radio(i+1, value).press('Space')
   await save(page).click()
   await waitText(page, 'Đã lưu')
@@ -807,4 +808,41 @@ test('decision · pre-lock draft, empty review reason, resume and corrupt replie
     ['review',{ revision: 2, action: 'RESUME' }],
   ])
   assert.ok(await decisionButton(page).isDisabled())
+})
+
+test('D8-1: IndependentAssessment and HttpFeedback only show answered non-whitespace turns as evidence checkboxes', async t => {
+  const withMixedTurns = fixture()
+  // Turn 1: answered, Turn 2: whitespace-only, Turn 3: unanswered (no student_answer)
+  withMixedTurns.turns[1] = { ...withMixedTurns.turns[1], student_answer: '   \t\n ' }
+
+  const { page } = await setup(t, withMixedTurns)
+  const indepBoxes = panel(page).getByRole('checkbox')
+  assert.equal(await indepBoxes.count(), 5)
+  const indepLabels = await panel(page).locator('label:has(input[type="checkbox"])').allInnerTexts()
+  assert.ok(indepLabels.every(l => l.includes('1') && !l.includes('2') && !l.includes('3')))
+
+  // Locked session with AI comparison (HttpFeedback -> FinalComparison)
+  const lockedDetail = globalThis.structuredClone(withMixedTurns)
+  const score = scorer_type => ({
+    session_id: lockedDetail.session_id,
+    scorer_type,
+    overall_feedback: 'OK',
+    dimensions: Object.fromEntries([1, 2, 3, 4, 5].map(k => ['D' + k, { score: 3, evidence_turns: [1], rationale: 'R' }])),
+  })
+  lockedDetail.review.revision = 1
+  lockedDetail.review.updated_at = date
+  lockedDetail.review.independent_locked = true
+  lockedDetail.review.independent = score('LECTURER_INDEPENDENT')
+  lockedDetail.ai_pre_hitl = score('AI_PRE_HITL')
+
+  const { page: page2 } = await setup(t, lockedDetail)
+  const compareSection = page2.locator('section[aria-label="Đối chiếu điểm"]')
+  await compareSection.waitFor()
+  await compareSection.getByText('Diễn giải và dẫn chứng D1', { exact: true }).click()
+  const compareBoxes = compareSection.locator('input[type="checkbox"]')
+  assert.equal(await compareBoxes.count(), 5)
+  const visibleD1Boxes = compareSection.getByRole('checkbox')
+  assert.equal(await visibleD1Boxes.count(), 1)
+  const compareLabels = await compareSection.locator('label:has(input[type="checkbox"])').allTextContents()
+  assert.ok(compareLabels.every(l => l.trim() === '1'))
 })
