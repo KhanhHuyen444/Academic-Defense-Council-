@@ -13,6 +13,17 @@ MODEL_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 EXPECTED_EMBEDDING_DIM = 384
 
 
+def _is_truthy(value: Optional[str]) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _resolve_local_files_only() -> bool:
+    explicit = os.getenv("RAG_LOCAL_FILES_ONLY")
+    if explicit is not None and explicit.strip() != "":
+        return _is_truthy(explicit)
+    return _is_truthy(os.getenv("HF_HUB_OFFLINE"))
+
+
 class EmbeddingBackendError(RuntimeError):
     """Safe error at the embedding boundary, without provider or request details."""
 
@@ -49,7 +60,11 @@ class LocalEmbedder:
         from sentence_transformers import SentenceTransformer
 
         revision = MODEL_REVISION if self.model_name == DEFAULT_EMBEDDING_MODEL else None
-        return SentenceTransformer(self.model_name, revision=revision, local_files_only=True)
+        return SentenceTransformer(
+            self.model_name,
+            revision=revision,
+            local_files_only=_resolve_local_files_only(),
+        )
 
     def embed_texts(
         self,
