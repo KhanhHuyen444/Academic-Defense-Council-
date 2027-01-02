@@ -10,13 +10,13 @@ export interface DocumentOptions {
   uploadDirectory?: string;
 }
 
-export function createDocumentRouter({ service, uploadDirectory }: DocumentOptions = {}) {
+export function createDocumentRouter({ service, uploadDirectory }: DocumentOptions = {}, authenticate = documentAuth) {
   const router = Router();
   const controller = createDocumentController(service);
-  router.post('/upload', documentAuth, requireDocumentStudent,
+  router.post('/upload', authenticate, requireDocumentStudent,
     createUploadMiddleware(uploadDirectory), controller.uploadDocument);
 
-  router.get('/:thesisId/status', documentAuth, requireDocumentStudent, (req, _res, next) => {
+  router.get('/:thesisId/status', authenticate, requireDocumentStudent, (req, _res, next) => {
     // Express checks req.fresh inside res.json, even with no-store and If-None-Match: *.
     delete req.headers['if-none-match'];
     delete req.headers['if-modified-since'];

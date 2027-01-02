@@ -18,6 +18,7 @@ const root = '/api/sessions', path = root+'/'+view.session_id, turns = path+'/tu
 const json = {'content-type':'application/json; charset=UTF-8'};
 
 async function harness(t,service) {
+  process.env.FRONTEND_ORIGIN='http://localhost:3000';
   const app = createApp(undefined,{service});
   const server = app.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -157,7 +158,8 @@ test('HTTP CORS preflight and legacy health/me remain available',async t=>{
   const send=await harness(t,real);
   const pre=await send(turns,undefined,{origin:'http://localhost:3000','access-control-request-method':'POST'},'OPTIONS');
   assert.equal(pre.status,204);
-  assert.equal(pre.headers['access-control-allow-origin'],'*');
+  assert.equal(pre.headers['access-control-allow-origin'],'http://localhost:3000');
+  assert.equal(pre.headers['access-control-allow-credentials'],'true');
   for(const uri of ['/api/health','/api/me']){
     const result=await send(uri,undefined,{},'GET');
     assert.equal(result.status,200);

@@ -68,6 +68,7 @@ async function fixture(t) {
       return actual.getStatus(id,user);
     },
   };
+  process.env.FRONTEND_ORIGIN = 'http://localhost:5173';
   const app = createApp({service, uploadDirectory:tmp});
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {
@@ -148,7 +149,8 @@ test('official paths, CORS preflight, legacy endpoints and no double mount', asy
     'Access-Control-Request-Headers':'x-demo-role',
   }});
   assert.equal(preflight.status,204);
-  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
   assert.match(preflight.headers.get('access-control-allow-headers'), /x-demo-role/i);
   assert.equal((await fetch(f.origin + base + upload, {method:'POST',body:form()})).status,404);
   assert.equal((await fetch(f.origin + base + status(randomUUID()))).status,404);

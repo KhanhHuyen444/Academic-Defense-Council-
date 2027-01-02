@@ -52,10 +52,10 @@ export const noConditionalGet: RequestHandler = (req, _res, next) => {
   next();
 };
 
-export function createSessionRouter({ service }: SessionOptions = {}) {
+export function createSessionRouter({ service }: SessionOptions = {}, authenticate = documentAuth) {
   const router = Router();
   const controller = createSessionController(service);
-  router.use(documentAuth, requireRole('STUDENT'));
+  router.use(authenticate, requireRole('STUDENT'));
   router.get('/', noConditionalGet, controller.listSessions);
   router.post('/', sessionJson, controller.createSession);
   router.post('/:sessionId/turns', sessionJson, controller.submitTurn);

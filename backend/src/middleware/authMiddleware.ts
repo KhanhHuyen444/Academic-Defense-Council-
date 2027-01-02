@@ -1,4 +1,8 @@
-import { Request, Response, NextFunction } from 'express';
+import type { RequestHandler } from 'express';
+import { createAuthService } from '../services/authService.js';
+import { mapAuthError } from '../types/authError.js';
+import { bearerAuth } from './bearerAuth.js';
+import { demoEnabled } from './authPolicy.js';
 import { AccessError } from '../types/apiError.js';
 
 export interface AuthUser {
@@ -15,32 +19,31 @@ declare global {
   }
 }
 
-/**
- * Ngày 1-4: AUTH_DEMO_BYPASS=true cho phép test nhanh các API lõi không bị vướng Login.
- * Có thể truyền header `x-demo-role: LECTURER` để đổi vai nhanh khi test HITL.
- * Ngày 5-6 / Bản hoàn chỉnh: đặt AUTH_DEMO_BYPASS=false và kiểm tra JWT tại đây.
- */
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
-  if (process.env.AUTH_DEMO_BYPASS === 'true') {
-    const demoRole = req.header('x-demo-role') === 'LECTURER' ? 'LECTURER' : 'STUDENT';
+export function createAuthentication(service = createAuthService()): RequestHandler {
+  const bearer = bearerAuth(service);
+  return (req, res, next) => {
+    if (!demoEnabled() || req.get('Authorization') !== undefined) return bearer(req, res, next);
+    const role = req.get('x-demo-role') ?? 'STUDENT';
+    if (role !== 'STUDENT' && role !== 'LECTURER') return next(new AccessError('NOT_AUTHORIZED'));
     req.user = {
-      id: demoRole === 'LECTURER' ? '00000000-0000-0000-0000-000000000002' : '00000000-0000-0000-0000-000000000001',
-      email: demoRole === 'LECTURER' ? 'lecturer@demo.edu' : 'student@demo.edu',
-      role: demoRole,
+      id: role === 'LECTURER' ? '00000000-0000-0000-0000-000000000002' : '00000000-0000-0000-0000-000000000001',
+      email: role === 'LECTURER' ? 'lecturer@demo.edu' : 'student@demo.edu',
+      role,
     };
-    return next();
-  }
-
-  // TODO (Ngày 5-6): Xác thực Bearer JWT token
-  return res.status(401).json({ error: 'Unauthorized: Missing or invalid token' });
+    next();
+  };
 }
 
-// Opt-in adapter. Keep /api/me's existing demo and legacy 401 behavior intact.
-export function documentAuth(req: Request, res: Response, next: NextFunction) {
-  if (process.env.AUTH_DEMO_BYPASS !== 'true') return next(new AccessError('INVALID_USER'));
-  const role = req.header('x-demo-role');
-  if (role !== undefined && role !== 'STUDENT' && role !== 'LECTURER') {
-    return next(new AccessError('NOT_AUTHORIZED'));
-  }
-  return authMiddleware(req, res, next);
+export const authMiddleware = createAuthentication();
+
+// Preserve the Document and Session 401/403 contract and their own error handlers.
+export function createDocumentAuth(authenticate = authMiddleware): RequestHandler {
+  return (req, res, next) => authenticate(req, res, error => {
+    if (!error || error instanceof AccessError) return next(error);
+    const { status, body } = mapAuthError(error);
+    if (status === 401) return next(new AccessError('INVALID_USER'));
+    res.set('Cache-Control', 'no-store').status(status).json(body);
+  });
 }
+
+export const documentAuth = createDocumentAuth();

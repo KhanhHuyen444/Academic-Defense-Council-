@@ -6,9 +6,9 @@ import { createLecturerService } from '../services/lecturerService.js';
 import { SessionError } from '../types/sessionError.js';
 import { noConditionalGet, sessionJson } from './sessionRoutes.js';
 
-export function createLecturerRouter(service = createLecturerService()) {
+export function createLecturerRouter(service = createLecturerService(), authenticate = documentAuth) {
   const router = Router();
-  router.use(documentAuth, requireRole('LECTURER'), noConditionalGet);
+  router.use(authenticate, requireRole('LECTURER'), noConditionalGet);
   router.use((req, _res, next) => {
     service.authorize(req.user).then(() => {
       if (req.originalUrl.includes('?') || (req.method === 'GET' &&

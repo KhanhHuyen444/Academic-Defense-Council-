@@ -789,3 +789,171 @@ Nháp sai dùng INVALID_DRAFT (kể cả khi `independent_draft` chọn lượt 
 - Manual End §7.6 ghi job PENDING cùng transaction kết thúc phiên AI hợp lệ có ít nhất một lượt đã trả lời (`student_answer` khác null và còn nội dung sau `trim()`) và chưa có AI_PRE_HITL. Sau commit, worker chuyển job sang RUNNING, tăng attempt và gửi riêng các lượt đã trả lời tới POST /assessment/evaluate ngoài transaction. Chỉ attempt hiện hành còn lease được ghi điểm đã khóa và SUCCEEDED trong cùng transaction. Lỗi không đảo ngược End. Không gọi AI từ GET hoặc dựng điểm giả.
 - FAILED chỉ tự chạy lại khi có next_retry_at đến hạn. Worker chỉ tự đặt lịch cho phản hồi giới hạn tần suất HTTP 429 không có dấu hiệu kết quả chưa rõ, tối đa ba lần gọi tính cả lần đầu. Timeout, mất kết nối, hết lease hoặc chưa rõ commit cần đối soát. Trạng thái job là nội bộ. Khi thiếu AI vẫn chấm độc lập được, chặn comparison và approve theo §8.7.
 - Migration D7.2 bổ sung ai_assessment_jobs và hitl_reviews, không tự gán người chấm hoặc dựng hồ sơ cho dữ liệu cũ. Cần kiểm chứng migration trên PostgreSQL và tích hợp dịch vụ §4.5 trước triển khai. §4.5 chưa quy định telemetry và phiên bản model. Chỉ lưu log thực nhận hợp lệ. Không dùng sharedState hoặc localStorage làm nguồn xác nhận quyền, khóa hoặc duyệt.
+
+## 9. D11.1 — Authentication & Account Management
+
+### 9.1. Phạm vi và phân quyền
+
+Mục này mô tả xác thực thật và điều kiện dùng demo cho các API ở §6–8. Backend quyết định vai trò từ database. Phạm vi sở hữu hồ sơ và phân công nhiều giảng viên thuộc D11.3, cần kiểm chứng riêng.
+
+| Method và URL | Xác thực thật | Vai trò | Khi bật demo, không gửi Authorization |
+|---|---|---|---|
+| GET /api/health | Public | Mọi client | Trả thêm trạng thái qua `demoBypass` như chế độ thật |
+| POST /api/auth/register | Public, giới hạn IP | Chỉ tạo STUDENT | Quy tắc đăng ký giữ nguyên |
+| POST /api/auth/login | Public, Origin, giới hạn IP | STUDENT, LECTURER | Vẫn cần credentials thật và khóa ký |
+| POST /api/auth/refresh | Cookie + Origin | Cả hai | Vẫn cần cookie thật và khóa ký |
+| POST /api/auth/logout | Cookie + Origin | Cả hai | Giữ nguyên, chấp nhận thiếu cookie |
+| GET /api/me | Bearer | Cả hai | Danh tính demo |
+| PATCH /api/me | Bearer | Cả hai | Từ chối |
+| POST /api/auth/change-password | Bearer + Origin | Cả hai | Từ chối |
+| /api/documents/* | Bearer | STUDENT | STUDENT demo |
+| /api/sessions/* | Bearer | STUDENT | STUDENT demo |
+| /api/lecturer/sessions/* | Bearer | LECTURER | LECTURER demo |
+
+`AUTH_DEMO_BYPASS` mặc định tắt. Chỉ `true` hoặc `false` hợp lệ khi khai báo. Bật demo chỉ được phép khi `NODE_ENV` là `local`, `development` hoặc `test`. Production, môi trường thiếu hoặc không xác định sẽ từ chối khởi động nếu bật bypass. Khi được phép dùng demo, `x-demo-role` nhận STUDENT (mặc định) hoặc LECTURER, vai trò khác trả 403. Nếu đã gửi Authorization thì luôn kiểm tra Bearer trên route được bảo vệ, không chuyển sang demo khi lỗi. Chế độ thật bỏ qua `x-demo-role`.
+
+### 9.2. Headers, dữ liệu và lỗi dùng chung
+
+- **Bearer** là header `Authorization: Bearer <access_token>`. Không gửi identity hay role trong body.
+- **Origin** yêu cầu header `Origin` khớp chính xác `FRONTEND_ORIGIN` trên login, refresh, logout và change-password, kể cả client ngoài trình duyệt. Thiếu hoặc sai trả 403 trước khi thay đổi cookie. Các route khác có thể gọi không kèm Origin.
+- CORS chỉ cấp quyền đọc cho origin đã cấu hình, hỗ trợ credentials, Authorization, Content-Type và `x-demo-role` riêng cho demo. OPTIONS không cần JWT, origin sai hoặc thiếu trả 403. CORS không thay thế xác thực hay kiểm tra CSRF.
+- **JSON** yêu cầu `Content-Type: application/json`, tối đa 16 KiB. Gửi object với đủ trường liệt kê, mọi giá trị là chuỗi. Trường khác, kể cả `role`, `id`, `userId`, `passwordHash`, bị từ chối. Họ tên, mã sinh viên và email không chứa ký tự điều khiển, được trim. Độ dài tên, mã và mật khẩu tính theo code point Unicode. Mật khẩu giữ nguyên khoảng trắng, dấu và hoa/thường.
+- Response xác thực thật dùng `Cache-Control: no-store`. PublicUser có đúng 5 trường. Prisma `fullName` và `studentCode` ánh xạ thành `full_name` và `student_code`. LECTURER do script cấp có `student_code: null`. Không trả passwordHash, tokenHash hay quan hệ nội bộ.
+
+**Response hồ sơ** dùng cho register, GET và PATCH me.
+
+```json
+{
+  "user": {
+    "id": "<uuid>",
+    "email": "student@example.org",
+    "full_name": "Nguyễn Văn A",
+    "student_code": "SV001",
+    "role": "STUDENT"
+  }
+}
+```
+
+**Response phiên** dùng cho login và refresh.
+
+```json
+{
+  "access_token": "<access_token>",
+  "user": {
+    "id": "<uuid>",
+    "email": "student@example.org",
+    "full_name": "Nguyễn Văn A",
+    "student_code": "SV001",
+    "role": "STUDENT"
+  }
+}
+```
+
+Các nhóm lỗi dưới đây áp dụng khi endpoint yêu cầu header hoặc body tương ứng. Mã lỗi riêng ghi thêm ở §9.3.
+
+| Nhóm | HTTP | error.code | Ý nghĩa |
+|---|---:|---|---|
+| JSON | 400 | INVALID_JSON | Parser không đọc được JSON |
+| JSON | 400 | INVALID_INPUT | Thiếu trường, sai kiểu, định dạng hoặc độ dài |
+| JSON | 400 | UNEXPECTED_FIELD | Trường ngoài danh sách cho phép |
+| JSON | 413 | REQUEST_TOO_LARGE | Vượt giới hạn body |
+| JSON | 415 | UNSUPPORTED_CONTENT_TYPE | Media type hoặc encoding không hỗ trợ |
+| Bearer | 401 | MISSING_AUTHENTICATION | Thiếu Authorization |
+| Bearer | 401 | INVALID_TOKEN | Token sai hoặc không khớp user và session |
+| Bearer | 401 | ACCESS_TOKEN_EXPIRED | Access token hết hạn |
+| Bearer | 401 | SESSION_REVOKED | Phiên đã bị thu hồi |
+| Origin | 403 | ORIGIN_DENIED | Origin không được phép |
+| Demo / phân quyền | 403 | NOT_AUTHORIZED | Vai trò không được phép |
+| Login | 401 | INVALID_CREDENTIALS | Email hoặc mật khẩu không chính xác. |
+| Refresh | 401 | INVALID_TOKEN | Cookie thiếu, sai, hết hạn, đã dùng hoặc phiên bị thu hồi |
+| Register | 409 | EMAIL_ALREADY_EXISTS | Email đã tồn tại |
+| Đổi mật khẩu | 400 | INVALID_CURRENT_PASSWORD | Mật khẩu hiện tại không đúng hoặc không dùng được |
+| Đổi mật khẩu | 400 | PASSWORD_REUSE | Mật khẩu mới trùng mật khẩu hiện tại |
+| Đổi mật khẩu | 409 | PASSWORD_CONFLICT | Mật khẩu thay đổi trong lúc xử lý |
+| Register, login | 429 | RATE_LIMITED | Vượt hạn mức IP |
+| Hệ thống | 503 | AUTH_CONFIGURATION_ERROR | Thiếu cấu hình Origin hoặc khóa ký cần thiết |
+| Hệ thống | 503 | DATABASE_FAILURE | Thao tác database thất bại |
+| Hệ thống | 500 | INTERNAL_ERROR | Lỗi nội bộ |
+
+Các route nghiệp vụ §6–8 vẫn dùng 401 `INVALID_USER` cho lỗi xác thực, 403 `NOT_AUTHORIZED` cho thiếu quyền. Lỗi database từ bước xác thực có thể trả 503 `DATABASE_FAILURE`. Ví dụ error envelope:
+
+```json
+{"error":{"code":"RATE_LIMITED","message":"Bạn đã thực hiện quá nhiều yêu cầu. Vui lòng thử lại sau."}}
+```
+
+### 9.3. Bảy endpoint
+
+#### POST /api/auth/register
+
+Public, JSON. Tạo tài khoản STUDENT. Email tối đa 254 ký tự, lowercase sau trim, dạng địa chỉ có domain chứa dấu chấm, phần trước @ tối đa 64 ký tự. Tên 1–120, mã sinh viên 1–64, mật khẩu 15–128. Không nhận role dù là STUDENT.
+
+```json
+{"email":"student@example.org","password":"<password_15_to_128>","full_name":"Nguyễn Văn A","student_code":"SV001"}
+```
+
+201, response hồ sơ §9.2. Lưu hash Argon2id, không tạo phiên hay cookie. Lỗi JSON, 409 EMAIL_ALREADY_EXISTS, 429 RATE_LIMITED. Kiểm tra email cũ sau chuẩn hóa và xử lý tranh chấp unique email. Chưa có unique index trên biểu thức chuẩn hóa hoặc trên student_code.
+
+#### POST /api/auth/login
+
+Public, Origin, JSON. Email như register, mật khẩu 1–128. Cả hai vai trò đều đăng nhập được bằng tài khoản có mật khẩu hợp lệ.
+
+```json
+{"email":"student@example.org","password":"<password>"}
+```
+
+200, response phiên §9.2 và Set-Cookie §9.4. Tạo AuthSession riêng và refresh token đầu tiên trong một transaction. Lỗi Origin, JSON, 429 RATE_LIMITED. Sai mật khẩu, email không có hoặc khớp nhiều tài khoản sau chuẩn hóa, hash lỗi hoặc `disabled:` cùng trả 401 INVALID_CREDENTIALS.
+
+#### POST /api/auth/refresh
+
+Origin và `Cookie: refresh_token=<opaque_token>`, không cần Bearer, không gửi body. Chỉ đọc token từ cookie, không đọc body hoặc query. Kiểm tra token, hạn dùng và trạng thái phiên. 200, response phiên §9.2 với user hiện tại và cookie mới. Lỗi Origin hoặc 401 INVALID_TOKEN kèm xóa cookie khi refresh không hợp lệ. Phát hiện dùng lại sẽ thu hồi phiên theo §9.4.
+
+#### POST /api/auth/logout
+
+Origin, gửi cookie refresh nếu có. Không cần Bearer hay body. Thu hồi AuthSession khớp cookie, không tác động thiết bị khác. 204, không body, xóa cookie kể cả khi thiếu, sai hoặc đã logout. Lặp lại an toàn. Lỗi Origin hoặc 503 DATABASE_FAILURE khi không xác nhận được việc thu hồi, không báo thành công giả.
+
+#### GET /api/me
+
+Bearer, không body. Trả thông tin mới nhất của tài khoản thuộc phiên hiện tại. 200, response hồ sơ §9.2. Không ghi dữ liệu hay đổi cookie. Lỗi Bearer. Ngoại lệ demo hợp lệ khi thiếu Authorization trả `{"user":{"id":"<uuid>","email":"<demo_email>","role":"STUDENT"}}` hoặc vai trò LECTURER. Demo sai role trả 403 NOT_AUTHORIZED.
+
+#### PATCH /api/me
+
+Bearer, JSON. Chỉ nhận `full_name` dài 1–120 sau trim, giữ nguyên dấu tiếng Việt. Dùng ID từ phiên, không nhận ID từ client.
+
+```json
+{"full_name":"Nguyễn Văn Bình"}
+```
+
+200, response hồ sơ §9.2 với tên mới. Không đổi email, role, mã sinh viên, mật khẩu, cookie hoặc phiên. Lỗi Bearer và JSON.
+
+#### POST /api/auth/change-password
+
+Bearer, Origin, JSON. Mật khẩu hiện tại 1–128 ký tự, mật khẩu mới 15–128 và khác mật khẩu hiện tại.
+
+```json
+{"current_password":"<current_password>","new_password":"<new_password>"}
+```
+
+204, không body. Xác minh mật khẩu, cập nhật hash và thu hồi mọi phiên của đúng user trong cùng transaction. Xóa cookie sau commit, không cấp token mới, cần login lại. Lỗi Bearer, Origin, JSON, 400 INVALID_CURRENT_PASSWORD hoặc PASSWORD_REUSE, 409 PASSWORD_CONFLICT.
+
+### 9.4. Token, phiên và hạn mức
+
+- Access token là JWT HS256, `typ=at+jwt`, thời hạn 900 giây. Backend xác minh chữ ký, thời gian, issuer `academic-defense-council`, audience `defense-api`, `sub` (UUID user) và `sid` (UUID AuthSession). Phiên phải thuộc user và chưa bị revoke. Email và role lấy từ DB. JWT chưa hết hạn vẫn bị từ chối sau khi thu hồi phiên.
+- Refresh token opaque gồm 32 byte ngẫu nhiên mã hóa base64url. DB chỉ lưu SHA-256 của token. Mỗi token mới có TTL 604800 giây. Cookie `refresh_token` có HttpOnly, Path=/api/auth, SameSite=Lax, Max-Age=604800, không đặt Domain. Secure bật ngoài local/development/test. Không trả refresh token trong JSON.
+- Mỗi login tạo một family. Refresh khóa User rồi AuthSession, đánh dấu token cũ đã dùng và tạo một successor liên kết bằng previousId. Cookie chỉ gửi sau commit. Dùng lại token đã tiêu thụ sẽ revoke family đó, kể cả khi hai refresh chạy đồng thời. Không có khoảng dung sai. Token vừa nhận từ request thắng cũng có thể mất hiệu lực.
+- Mỗi IP được 10 login và 5 register trong 15 phút, hai bộ đếm độc lập. Khi nhận 429, chờ theo `Retry-After` (giây), xem `RateLimit` và `RateLimit-Policy`. MemoryStore theo từng process, reset khi khởi động lại, không đồng bộ giữa các instance. Express không tin trực tiếp X-Forwarded-For. Cần cấu hình proxy tin cậy phù hợp trước khi triển khai sau reverse proxy.
+
+### 9.5. Hướng dẫn frontend
+
+1. Login bằng JSON với `credentials: 'include'`. Dùng tùy chọn này cho cả refresh, logout và change-password để trình duyệt nhận, gửi hoặc xóa cookie. Để trình duyệt tự gửi Origin. Giữ access_token trong memory và dùng user trả về cho giao diện.
+2. Gửi Bearer khi gọi API được bảo vệ. Không gửi x-demo-role trong chế độ thật. Không đọc cookie HttpOnly bằng JavaScript hoặc lưu refresh token vào localStorage.
+3. Khi tải lại trang, có thể gọi refresh một lần để khôi phục phiên. Khi nhiều request nhận 401 do access token hết hạn, chia sẻ một promise refresh (single-flight), đồng bộ giữa các tab dùng chung cookie. Chỉ phát lại request phù hợp tối đa một lần. Không tự retry POST refresh khi mất phản hồi vì server có thể đã commit rotation.
+4. Không refresh đệ quy khi login hoặc refresh trả 401. Khi phiên bị revoke hoặc refresh bị từ chối, xóa state và yêu cầu login. Sau logout hoặc đổi mật khẩu thành công cũng xóa state và ngăn refresh đang chạy ghi lại token cũ.
+5. Với 403 kiểm tra quyền và Origin, không thử refresh để nâng quyền. Với 409 xử lý trùng email hoặc xung đột mật khẩu theo code. Với 429 chờ Retry-After. Với 503 báo dịch vụ chưa sẵn sàng và đối soát trạng thái trước khi lặp thao tác ghi.
+6. Khác port có thể khác origin nhưng vẫn cùng site. Dùng cùng hostname và scheme khi phát triển. Nếu khác site, SameSite=Lax có thể chặn cookie trên fetch POST dù CORS cho phép credentials. Ưu tiên cùng site hoặc reverse proxy, không tự hạ chính sách cookie.
+
+### 9.6. Cấu hình và cấp giảng viên demo
+
+- Chế độ thật cần `JWT_ACCESS_SECRET` ngẫu nhiên tối thiểu 32 byte, base64url không padding, riêng cho từng môi trường. `JWT_SECRET` cũ không thay thế được. `FRONTEND_ORIGIN` là một origin chính xác, không có dấu / cuối, ví dụ `http://localhost:5173`. Ngoài local/development/test bắt buộc HTTPS. Demo không cần khóa nếu bỏ hẳn biến và không cấp JWT.
+- Không có API đăng ký giảng viên. Từ backend, chạy `npm.cmd run auth:create-lecturer` trong terminal tương tác. Node nạp file môi trường ở root nếu có. Không truyền đối số. Nhập email, họ tên, mật khẩu 15–128 ký tự và xác nhận ẩn. Ctrl+C để hủy lúc nhập.
+- Chỉ cho phép NODE_ENV local/development/test. DATABASE_URL phải trỏ PostgreSQL loopback localhost hoặc 127.0.0.1, port 5432, database defense_council, query duy nhất `?schema=public`. Đặt TEST_PG_CLUSTER bằng system_identifier lấy độc lập từ cluster Docker demo/test được phép. Tài khoản DB cần đọc được pg_control_system(). Script kiểm tra lại cluster, database và schema trong transaction trước khi ghi.
+- Chỉ tạo mới LECTURER với student_code null và hash Argon2id. Email đã tồn tại kể cả STUDENT hoặc tài khoản disabled đều bị từ chối. Không nâng quyền, đặt lại mật khẩu, tạo phiên, chạy migration hoặc seed.

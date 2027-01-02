@@ -63,8 +63,44 @@ model User {
   sessions     DefenseSession[]
   assessments  Assessment[]
   hitlReviews  HitlReview[]
+  authSessions AuthSession[]
 
   @@map("users")
+}
+
+// One login defines one refresh token family.
+model AuthSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@map("auth_sessions")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  sessionId  String    @map("session_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  previousId String?   @map("previous_id") @db.Uuid
+
+  session    AuthSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  // A successor must reference its predecessor in the same family.
+  previous   RefreshToken? @relation("Rotation", fields: [sessionId, previousId], references: [sessionId, id], onDelete: NoAction, onUpdate: NoAction)
+  replacedBy RefreshToken? @relation("Rotation")
+
+  // SQL partial unique index also limits each session to one unused token.
+  @@unique([sessionId, id])
+  @@unique([sessionId, previousId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }
 
 model Document {
