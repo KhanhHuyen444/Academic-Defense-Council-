@@ -9,15 +9,20 @@ import { assessment, check, dimensions, draft, independentDraft, request, text,
 
 type Tx = Prisma.TransactionClient;
 type Reader = Pick<Tx,'user'>;
-async function lecturer(db: Reader, actor?: AuthUser) {
+function actorIdentity(actor?: AuthUser) {
   check(actor && isValidUuid(actor.id) && text(actor.email) && actor.email.trim(), 'INVALID_USER');
   check(actor.role === 'LECTURER', 'NOT_AUTHORIZED');
-  const user = await db.user.findUnique({ where: { id: actor.id },
+  return { id: actor.id.toLowerCase(), email: actor.email };
+}
+
+async function lecturer(db: Reader, actor?: AuthUser) {
+  const verified = actorIdentity(actor);
+  const user = await db.user.findUnique({ where: { id: verified.id },
     select: { id: true, role: true, email: true, fullName: true } });
-  check(user && user.email === actor.email && user.id === actor.id.toLowerCase(), 'INVALID_USER');
+  check(user && user.email === verified.email && user.id.toLowerCase() === verified.id, 'INVALID_USER');
   check(user.role === 'LECTURER', 'NOT_AUTHORIZED');
   check(text(user.fullName) && user.fullName.trim());
-  return { id: user.id, name: user.fullName };
+  return { id: user.id.toLowerCase(), name: user.fullName };
 }
 type Identity = Awaited<ReturnType<typeof lecturer>>;
 const summaryFields = {
@@ -180,20 +185,24 @@ export function createLecturerService(db: Pick<PrismaClient,'user'|'$transaction
   }
 
   async function execute(action: Mutation | 'detail' | 'comparison', raw: string, actor?: AuthUser, body?: unknown) {
+    const verified = actorIdentity(actor);
     check(isValidUuid(raw), 'INVALID_SESSION_ID');
     const id = raw.toLowerCase();
     const write = action !== 'detail' && action !== 'comparison';
     let committing = false;
     try {
       return await db.$transaction(async tx => {
+        let owner: Identity;
         if (write) {
           const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM defense_sessions WHERE id = ${id}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM users WHERE id = ${verified.id}::uuid FOR SHARE`;
+          owner = await lecturer(tx, actor);
           check(rows.length, 'SESSION_NOT_FOUND');
-          await tx.$queryRaw`SELECT id FROM users WHERE id = ${actor?.id}::uuid FOR SHARE`;
           await tx.$queryRaw`SELECT d.id FROM documents d JOIN defense_sessions s ON s.thesis_id = d.id
             WHERE s.id = ${id}::uuid FOR SHARE OF d`;
+        } else {
+          owner = await lecturer(tx, actor);
         }
-        const owner = await lecturer(tx, actor);
         const ctx = await load(tx, id, owner);
         const { base, transcript, record } = ctx;
         if (action === 'detail') {

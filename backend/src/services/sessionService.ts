@@ -308,7 +308,8 @@ export function createSessionService({
 
   async function submit(sessionId: unknown, input: unknown, user?: AuthUser) {
     const actor = identity(user);
-    const { sessionId: id, body } = validateSubmitTurn(sessionId, input);
+    const { sessionId: rawId, body } = validateSubmitTurn(sessionId, input);
+    const id = rawId.toLowerCase();
     const turnId = body.turn_id.toLowerCase();
     const before = await read(tx => load(tx, actor, id, false));
     const envelope = pending(before, turnId);
@@ -437,7 +438,8 @@ export function createSessionService({
 
   async function get(sessionId: unknown, user?: AuthUser) {
     const actor = identity(user);
-    const { sessionId: id } = validateGetSession(sessionId);
+    const { sessionId: rawId } = validateGetSession(sessionId);
+    const id = rawId.toLowerCase();
     return read(async tx => {
       const row = await load(tx, actor, id, false);
       validateSessionState(row.sharedState, row, 'GET');
@@ -447,7 +449,8 @@ export function createSessionService({
 
   async function end(sessionId: unknown, body: unknown, user?: AuthUser) {
     const actor = identity(user);
-    const { sessionId: id } = validateEndSession(sessionId, body);
+    const { sessionId: rawId } = validateEndSession(sessionId, body);
+    const id = rawId.toLowerCase();
     return write(id, async tx => {
       const row = await load(tx, actor, id, true);
       if (row.status === 'FAILED_SYSTEM') throw new SessionError('SESSION_FAILED_SYSTEM');
@@ -512,7 +515,8 @@ export function createSessionService({
 
   async function result(sessionId: unknown, user?: AuthUser) {
     const actor = identity(user);
-    const { sessionId: id } = validateGetSession(sessionId);
+    const { sessionId: rawId } = validateGetSession(sessionId);
+    const id = rawId.toLowerCase();
     return read(async tx => {
       await student(tx, actor, false);
       const row = await tx.defenseSession.findFirst({

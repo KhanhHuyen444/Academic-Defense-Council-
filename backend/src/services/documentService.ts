@@ -52,13 +52,20 @@ export function createDocumentService({
     try { report(event); } catch { console.error('Document reconciliation required', event); }
   }
 
-  async function student(user: AuthUser | undefined) {
-    if (!user || !isValidUuid(user.id)) throw new DocumentError('INVALID_USER');
+  function studentIdentity(user: AuthUser | undefined) {
+    if (!user || !isValidUuid(user.id) || typeof user.email !== 'string' || !user.email.trim()) {
+      throw new DocumentError('INVALID_USER');
+    }
     if (user.role !== 'STUDENT') throw new DocumentError('NOT_AUTHORIZED');
+    return { id: user.id.toLowerCase(), email: user.email, role: user.role };
+  }
+
+  async function student(user: AuthUser | undefined) {
+    const actor = studentIdentity(user);
     const row = await db.user.findUnique({
-      where: { id: user.id }, select: { id: true, email: true, role: true },
+      where: { id: actor.id }, select: { id: true, email: true, role: true },
     }).catch(() => { throw new DocumentError('DATABASE_FAILURE'); });
-    if (!row || row.email !== user.email || row.role !== user.role) {
+    if (!row || row.id.toLowerCase() !== actor.id || row.email !== actor.email || row.role !== actor.role) {
       throw new DocumentError('INVALID_USER');
     }
     return row.id;
@@ -149,10 +156,11 @@ export function createDocumentService({
   }
 
   async function getStatus(thesisId: string, user: AuthUser | undefined): Promise<StatusResult> {
+    studentIdentity(user);
     if (!isValidUuid(thesisId)) throw new DocumentError('INVALID_UUID');
     const userId = await student(user);
     const row = await db.document.findFirst({
-      where: { id: thesisId, userId }, select: statusProjection,
+      where: { id: thesisId.toLowerCase(), userId }, select: statusProjection,
     }).catch(() => { throw new DocumentError('DATABASE_FAILURE'); });
     if (!row) throw new DocumentError('DOCUMENT_NOT_FOUND');
     return row;
